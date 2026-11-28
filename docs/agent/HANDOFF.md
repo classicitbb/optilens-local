@@ -1,5 +1,16 @@
 # Work Handoff
 
+## Face sign-in and employee attendance
+
+Status: Incomplete — foundation only; no user-facing feature or deployment.
+
+- The user requested camera-based face sign-in, kiosk clock-in/out, a post-login clock-in prompt, signed-in break/clock-out controls and attendance linked to the CV Web employee account. They requested an in-house face authentication implementation.
+- Added `lib/attendance/transitions.js` and `test/attendance-transitions.test.js` on `codex/face-attendance-foundation`. The pure rules cover work, break and clock-out transitions; they are not wired to storage, an API or a UI. Transition validation alone does not provide transactional concurrency or request idempotency.
+- CV Web source has employee records linked to login users, but searches found no attendance interface. Neither inspected checkout contains an existing face-authentication implementation. A secure recognition/enrollment design, presentation-attack testing, identity linking, attendance persistence and a CV Web receiver still need implementation and verification. Do not treat a camera image or a client-reported match as authentication.
+- Validation: three focused transition tests and `npm run check` passed; `git diff --check` passed. The full suite was interrupted before completion; no full-suite result is claimed.
+- Blocker: no vetted and tested recognition/liveness component or verified CV Web attendance contract is available in the inspected source. The requested authentication cannot safely be enabled based only on a face-matching prototype. No additional approval is assumed necessary for the requested implementation; live source writes and deployment must follow task scope and repository safeguards.
+- Next action: inspect CV Web's current employee schema and design a versioned, idempotent attendance receiver and explicit local-to-CV employee mapping; evaluate an on-premises recognition component and independently test spoof resistance before exposing sign-in or kiosk punches.
+
 ## Payments review release (2026-11-19)
 
 Status: Complete — no active handoff.
