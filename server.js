@@ -1446,7 +1446,9 @@ const server = http.createServer(async (req, res) => {
       application: {
         revision: updateManager.getStatus().running.revision,
         startedAt: applicationStartedAt
-      }
+      },
+      // Read by scripts/ensure-app-running.ps1: a stale worker restarts the service.
+      liveGateway: { running: liveGatewayWorker.running, stale: liveGatewayWorker.isStale() }
     });
   }
 
