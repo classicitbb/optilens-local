@@ -81,3 +81,23 @@ test('live gateway polls advertise every capability, including the all-customer 
   assert.ok(poll.capabilities.includes('optilens.all_deliveries'));
   assert.ok(poll.capabilities.includes('innovations.all_orders'));
 });
+
+test('live gateway polls advertise every capability so the cloud never drops staff views', () => {
+  const body = liveGatewayWorker.pollBody();
+  assert.equal(body.action, 'agent.next');
+  assert.ok(body.capabilities.includes('innovations.all_orders'));
+  assert.ok(body.capabilities.includes('optilens.all_deliveries'));
+  assert.deepEqual(body.capabilities, liveGatewayWorker.capabilities());
+});
+
+test('live gateway reports stale only when running without cloud contact', () => {
+  const { constructor: Worker } = Object.getPrototypeOf(liveGatewayWorker);
+  const worker = new Worker();
+  const now = Date.parse('2026-12-01T12:00:00Z');
+  assert.equal(worker.isStale(now), false);
+  worker.running = true;
+  worker.startedAt = '2026-12-01T11:50:00Z';
+  assert.equal(worker.isStale(now), true);
+  worker.lastSeenAt = '2026-12-01T11:58:00Z';
+  assert.equal(worker.isStale(now), false);
+});
