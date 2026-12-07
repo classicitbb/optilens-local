@@ -75,6 +75,8 @@ div.ps-tile { cursor:default; }
 .ps-age-4d { background:#00bd00; }
 .ps-age-6d { background:#008a00; }
 .ps-age-10d { background:#ff9020; }
+.ps-age-15d { background:#e86c14; }
+.ps-age-16d { background:#e04638; }
 .ps-age-3w { background:#e60000; }
 .ps-age-1m { background:#8a0000; }
 .ps-age-stroke-current { stroke:#e9efe9; }
@@ -82,6 +84,8 @@ div.ps-tile { cursor:default; }
 .ps-age-stroke-4d { stroke:#00bd00; }
 .ps-age-stroke-6d { stroke:#008a00; }
 .ps-age-stroke-10d { stroke:#ff9020; }
+.ps-age-stroke-15d { stroke:#e86c14; }
+.ps-age-stroke-16d { stroke:#e04638; }
 .ps-age-stroke-3w { stroke:#e60000; }
 .ps-age-stroke-1m { stroke:#8a0000; }
 

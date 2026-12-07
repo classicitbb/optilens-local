@@ -11,13 +11,13 @@ const NOW = new Date("2026-10-08T12:00:00-04:00");
 const daysAgo = (d) => new Date(NOW.getTime() - d * 86400000).toISOString();
 
 test("aging buckets place orders by elapsed days and report the cumulative 'older' column", () => {
-  const orders = [0.2, 1.9, 2, 5.9, 6, 12, 25, 31, 90].map((d) => ({ receivedTime: daysAgo(d) }));
+  const orders = [0.2, 1.9, 2, 5.9, 6, 12, 15, 15.999, 16, 20.999, 25, 31, 90].map((d) => ({ receivedTime: daysAgo(d) }));
   const aging = bucketAging(orders, NOW);
 
-  assert.strictEqual(aging.total, 9);
+  assert.strictEqual(aging.total, 13);
   assert.deepStrictEqual(aging.buckets.map((b) => b.key), AGING_BUCKETS.map((b) => b.key));
-  assert.deepStrictEqual(aging.buckets.map((b) => b.count), [2, 1, 1, 1, 1, 1, 2]);
-  assert.deepStrictEqual(aging.buckets.map((b) => b.olderThan), [9, 7, 6, 5, 4, 3, 2]);
+  assert.deepStrictEqual(aging.buckets.map((b) => b.count), [2, 1, 1, 1, 1, 2, 2, 1, 2]);
+  assert.deepStrictEqual(aging.buckets.map((b) => b.olderThan), [13, 11, 10, 9, 8, 7, 5, 3, 2]);
   assert.ok(Math.abs(aging.buckets.reduce((sum, b) => sum + b.share, 0) - 1) < 1e-9);
 });
 
