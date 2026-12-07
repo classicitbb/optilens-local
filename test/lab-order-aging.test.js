@@ -39,11 +39,11 @@ test('preview batches 501 rows without forwarding customer or patient data', asy
       assert.equal(payload.dry_run, true);
       lengths.push(payload.orders.length);
       assert.deepEqual(Object.keys(payload.orders[0]), ['order_id', 'received_at']);
-      return Response.json({ ok: true, dry_run: true, counts: { warning: 0, due_without_ticket: payload.orders.length, created: 0 } });
+      return Response.json({ ok: true, dry_run: true, counts: { team_ready: true, warning: 0, due_without_ticket: payload.orders.length, created: 0 } });
     },
   });
   assert.deepEqual(lengths, [500, 1]);
-  assert.deepEqual(result, { dryRun: true, examined: 501, warning: 0, due_without_ticket: 501, created: 0 });
+  assert.deepEqual(result, { dryRun: true, teamReady: true, examined: 501, warning: 0, due_without_ticket: 501, created: 0 });
 });
 
 test('an apply call with no candidates still checks the live receiver gate', async () => {
@@ -61,4 +61,13 @@ test('an invalid row never reaches the receiver', async () => {
   await assert.rejects(runLabOrderAging({
     env, getPool: makePool([{ order_id: 0, received_at: '2026-11-15T22:45:00.000Z' }]), fetchImpl: assert.fail,
   }), /Invalid Innovations/);
+});
+
+test('preview exposes an unready Lab team without treating it as live activation', async () => {
+  const result = await runLabOrderAging({
+    env, getPool: makePool([]), fetchImpl: async () =>
+      Response.json({ ok: true, dry_run: true, counts: { team_ready: false, warning: 0, due_without_ticket: 0, created: 0 } }),
+  });
+  assert.equal(result.teamReady, false);
+  assert.equal(result.created, 0);
 });

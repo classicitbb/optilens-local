@@ -14,7 +14,7 @@ Configure OPTILENS_LAB_ORDER_AGING_URL to the verified HTTPS hosted receiver,
 and secure LAB_ORDER_AGING_SECRET in the service environment. The receiver
 has an independent write switch. The worker will not follow redirects.
 
-Run in preview first; a failed batch is safe to retry and a partial success
+Run in preview first and require teamReady=true; a failed batch is safe to retry and a partial success
 does not duplicate a ticket on retry. Compare the aggregate live result to
 the lab view, verify the selected production project and first-run backlog,
 then enable writes with the coordinated hosted release. Disable at either end
