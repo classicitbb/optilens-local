@@ -306,6 +306,7 @@
         <p>${escapeHtml(action)}</p>
         <div class="qbo-fix">
           ${kind === "customer" ? customerControls : ""}${kind === "tax" ? taxControls : ""}
+          ${row.isCredit ? `<button type="button" class="button secondary" data-action="link-existing-credit" data-invoice="${id}" ${busy ? "disabled" : ""}>Review existing credit</button>` : ""}
           <button type="button" class="button secondary" data-action="recheck" data-invoice="${id}" ${state.working === row.sourceInvoiceId ? "disabled" : ""}>Re-check</button>
         </div>
         ${state.fixError && (kind === "customer" || kind === "tax") ? `<p class="qbo-notice-error">${escapeHtml(state.fixError)}</p>` : ""}
@@ -500,6 +501,20 @@
     "post-selected": () => (state.confirming === "batch" ? post([...state.selected]) : askConfirm("batch")),
     "post-one": (el) => (state.confirming === el.dataset.invoice ? post([el.dataset.invoice]) : askConfirm(el.dataset.invoice)),
     sort: (el) => { const key = el.dataset.key; state.sort = { key, dir: state.sort.key === key && state.sort.dir === "asc" ? "desc" : "asc" }; renderTable(); },
+    "link-existing-credit": (el) => fixAction(el, async () => {
+      const path = "/" + encodeURIComponent(el.dataset.invoice) + "/link-existing-credit";
+      const check = await api(path);
+      if (check.linked) { state.info = "This credit is already linked."; return; }
+      if (!check.eligible) throw new Error(check.reason);
+      const total = (check.totalCents / 100).toFixed(2);
+      const tax = (check.taxCents / 100).toFixed(2);
+      if (!window.confirm("Link existing credit " + el.dataset.invoice + "? The confirmed customer and date (" + check.date +
+        ") match. Gross: " + check.currency + " " + total + "; tax: " + tax +
+        ". This saves an audited link in OptiLens only. It does not change QuickBooks.")) return;
+      await postJson(path, { proof: check.proof });
+      state.info = "Credit linked in OptiLens. QuickBooks was not changed.";
+    }),
+
     recheck: (el) => fixAction(el, () => recheck([el.dataset.invoice], "Re-checked: ")),
     "map-customer": (el) => { const typed = fixInput(el, "customer").value.trim(); return fixAction(el, async () => {
       const customer = (state.fix?.customers || []).find((candidate) => candidate.displayName === typed);

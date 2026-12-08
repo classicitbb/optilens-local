@@ -161,3 +161,24 @@ reconciles before a create. QuickBooks uses a stable customer request ID.
 If InnovaAPI may have accepted a create and the master lookup still finds
 nothing, the job remains visible for review and checks again on later runs.
 A confirmed mapping or a unique verified account match can resolve a job.
+
+## Historical credit links (no QuickBooks writes)
+
+From QuickBooks Sync > Exceptions, open the credit and choose **Review existing credit**.
+OptiLens checks for one and only one same-number credit memo across QuickBooks invoices and credit
+memos. It checks the active company's confirmed customer mapping, transaction date, exact gross
+and tax in cents, and the source journal's independently verified currency. A positive amount
+on a QuickBooks credit memo is compared as a credit. Missing evidence, another OptiLens record's
+marker, or any difference keeps the exception open.
+
+The credit review is available only to users with automation.manage. Confirmation re-reads the
+source and target, rejects stale evidence, and commits the private ledger link and core audit record
+in the same SQL transaction. It does not create, edit, post or apply a credit in QuickBooks. Future
+sync skips a historically linked credit rather than treating it as a request to update QuickBooks.
+
+Before enabling matching, confirm the currency of FinARSalesJournal totals from the accounting source.
+Set the host-only OPTILENS_QBO_SOURCE_JOURNAL_CURRENCY only for a journal whose totals are verified
+to be in one currency; leave it unset for mixed or unknown currency. Do not use the customer's
+current price list or the QuickBooks company currency as a substitute for that verification.
+There is no new database migration or Lovable dependency. First verify a real exception using the
+read-only review; confirm only an exact match and confirm the audit entry and skip on the next recheck.
