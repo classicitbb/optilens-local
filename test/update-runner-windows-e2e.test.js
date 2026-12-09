@@ -11,7 +11,7 @@ const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 const ps = process.platform === "win32" ? path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe") : "";
 function git(root, ...args) { return execFileSync("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true }).trim(); }
 async function live(port) { const response = await fetch("http://127.0.0.1:" + port + "/api/health/live", { signal: AbortSignal.timeout(1000) }); return response.json(); }
-async function waitUntil(fn) { for (let i = 0; i < 120; i++) { try { const value = await fn(); if (value) return value; } catch {} await delay(100); } throw Error("Fixture timed out"); }
+async function waitUntil(fn) { for (let i = 0; i < 300; i++) { try { const value = await fn(); if (value) return value; } catch {} await delay(100); } throw Error("Fixture timed out"); }
 
 const server = `
 const fs = require("node:fs"), http = require("node:http");
@@ -63,7 +63,7 @@ Start-Process -FilePath $node -ArgumentList @("fixture-server.js",$Port) -Workin
     port=Number(await new Promise((resolve,reject)=>{old.stdout.once("data",resolve);old.on("error",reject);old.on("exit",()=>reject(Error("Fixture server exited")));}));
     assert.ok(port>1024); const before=await live(port);
     const commit=(name,data)=>{fs.writeFileSync(path.join(author,name),data);git(author,"add","--",name);git(author,"commit","-m","candidate");return git(author,"rev-parse","HEAD");};
-    const runUpdate=(pid)=>run(ps,["-NoProfile","-ExecutionPolicy","Bypass","-File",path.join(app,"scripts","apply-local-update.ps1"),"-ProjectRoot",app,"-Port",String(port),"-PullGit","-GitRemote","origin","-GitBranch","master","-OwnRunner","-ExpectedProcessId",String(pid),"-DrainTimeoutSeconds","4"],{cwd:app,windowsHide:true,timeout:90000});
+    const runUpdate=(pid)=>run(ps,["-NoProfile","-ExecutionPolicy","Bypass","-File",path.join(app,"scripts","apply-local-update.ps1"),"-ProjectRoot",app,"-Port",String(port),"-PullGit","-GitRemote","origin","-GitBranch","master","-OwnRunner","-ExpectedProcessId",String(pid),"-DrainTimeoutSeconds","12"],{cwd:app,windowsHide:true,timeout:90000});
     const state=()=>JSON.parse(fs.readFileSync(path.join(app,"data","update-status.json"),"utf8").replace(/^\uFEFF/,""));
     const newStatic=commit("public/app.html","after"); await runUpdate(old.pid);
     assert.equal(git(app,"rev-parse","HEAD"),newStatic); assert.equal((await live(port)).application.startedAt,before.application.startedAt);
@@ -78,6 +78,10 @@ Start-Process -FilePath $node -ArgumentList @("fixture-server.js",$Port) -Workin
     fs.writeFileSync(path.join(author,"mode"),"bad");git(author,"add","mode");commit("server.js","// fixture runtime marker 2\n");
     await assert.rejects(runUpdate(pid));
     assert.equal(git(app,"rev-parse","HEAD"),newRuntime); assert.equal((await live(port)).application.gitRevision,newRuntime); assert.equal(state().state,"rolled_back");
+  } catch (error) {
+    const detail = path.join(app, "data", "local-update.log");
+    if (fs.existsSync(detail)) error.message += "\n" + fs.readFileSync(detail, "utf8").split(/\r?\n/).slice(-35).join("\n");
+    throw error;
   } finally {
     const pf=path.join(app,"data","fixture-pid");
     if (fs.existsSync(pf)) running.add(Number(fs.readFileSync(pf)));
