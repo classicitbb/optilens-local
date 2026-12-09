@@ -62,14 +62,14 @@ test('only authorized staff can preview or confirm a credit link; confirmation r
   const calls = [];
   const module = { exports: {} };
   vm.runInNewContext(fs.readFileSync(routePath, 'utf8'), { URL, module, require(name) {
-    if (name === './qbo-invoice-sync') return { reviewExistingCredit: async (r) => { calls.push(r); return r.proof ? { linked: true } : { eligible: true }; } };
+    if (name === './qbo-invoice-sync') { const review = (kind) => async (r) => { calls.push({ ...r, kind }); return r.proof ? { linked: true } : { eligible: true }; }; return { reviewExistingCredit: review('credit'), reviewExistingInvoice: review('invoice') }; }
     if (name === './qbo-approval-jobs') return { createApprovalJobs: () => ({}) };
     return {};
   } }, { filename: routePath });
-  const invoke = async (method, body, authorized) => {
+  const invoke = async (method, body, authorized, kind = "credit") => {
     let result;
     const handled = await module.exports.handleQboInvoiceRoute({
-      req: { method }, res: {}, url: new URL('https://example.invalid/api/automation/qbo-invoices/9012/link-existing-credit'),
+      req: { method }, res: {}, url: new URL('https://example.invalid/api/automation/qbo-invoices/9012/link-existing-' + kind),
       readJsonBody: async () => body,
       requirePermission: async (_, permission) => {
         assert.equal(permission, 'automation.manage');
@@ -89,4 +89,36 @@ test('only authorized staff can preview or confirm a credit link; confirmation r
   assert.equal(calls[0].proof, undefined);
   assert.equal((await invoke('POST', { proof: 'a'.repeat(64), actorUserId: 'untrusted' }, true)).linked, true);
   assert.equal(calls[1].actorUserId, 'authenticated-operator');
+  assert.equal(await invoke('GET', {}, false, 'invoice'), 403);
+  assert.equal(await invoke('POST', {}, true, 'invoice'), 400);
+  assert.equal((await invoke('GET', {}, true, 'invoice')).eligible, true);
+  assert.equal((await invoke('POST', { proof: 'b'.repeat(64) }, true, 'invoice')).linked, true);
+  assert.equal(calls[3].kind, 'invoice');
+});
+
+test('existing regular invoice requires a unique, positive and exact match', () => {
+  const { existingLinkEvidence } = require('../lib/qbo-invoice-sync');
+  const source = { sourceInvoiceId: 9012, sourceCustomerId: 92, customerAccount: 'TEST', isCredit: false,
+    invoiceTime: new Date('2026-11-30T15:52:00Z'), total: 117.5, taxAmount: 17.5 };
+  const transaction = { Id: '120', SyncToken: '0', DocNumber: '9012', TxnDate: '2026-11-30', CustomerRef: { value: '331' },
+    CurrencyRef: { value: 'BBD' }, TotalAmt: 117.5, TxnTaxDetail: { TotalTax: 17.5 } };
+  const row = { resource: 'Invoice', transaction };
+  const check = (rows = [row]) => existingLinkEvidence(source, rows, '331', 'BBD', 'Invoice');
+  assert.equal(check().eligible, true);
+  for (const rows of [[], [row, row], [row, { ...row, resource: 'CreditMemo' }], ...[
+    { TotalAmt: -117.5 }, { TotalAmt: 117.49 }, { CurrencyRef: { value: 'USD' } }, { TxnDate: '2026-12-01' },
+    { CustomerRef: { value: '999' } }, { TxnTaxDetail: null }, { TxnTaxDetail: { TotalTax: -17.5 } },
+  ].map((change) => [{ ...row, transaction: { ...transaction, ...change } }])]) assert.equal(check(rows).eligible, false);
+});
+
+test('scheduled sync skips a confirmed existing invoice before any posting work', async () => {
+  const { syncOne } = require('../lib/qbo-invoice-sync');
+  const pool = { request() { return { input() { return this; }, async query(sql) {
+    assert.match(sql, /SELECT TOP 1/);
+    return { recordset: [{ status: 'reconciled_existing', qbo_transaction_type: 'Invoice', qbo_transaction_id: '120',
+      reconciliation_json: JSON.stringify({kind: 'historical_invoice_link'}) }] };
+  } }; } };
+  const result = await syncOne(pool, { environment: 'production', realmId: 'test' },
+    { customersBySourceAccount: new Map(), items: new Map() }, { sourceInvoiceId: 9012 }, { dryRun: false });
+  assert.equal(result.status, 'skipped');
 });
