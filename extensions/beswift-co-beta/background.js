@@ -443,11 +443,11 @@ function appOriginForPortalUrl(portalUrl) {
 }
 
 function isSsoUrl(url) {
-  return /^https:\/\/sso\./i.test(String(url || ""));
+  return /^https:\/\/sso\.(?:training\.)?beswift\.gov\.bb(?:[/?#]|$)/i.test(String(url || ""));
 }
 
 function isBeswiftAppUrl(url) {
-  return /^https:\/\/(?:training\.)?beswift\.gov\.bb/i.test(String(url || ""));
+  return /^https:\/\/(?:training\.)?beswift\.gov\.bb(?:[/?#]|$)/i.test(String(url || ""));
 }
 
 function chromeTab(tabId) {
