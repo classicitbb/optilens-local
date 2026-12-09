@@ -74,12 +74,13 @@ test("transport errors, rejected acknowledgements, and non-shipment data never b
   }
 });
 
-test("history is mounted as status text and the card gutter is removed", () => {
+test("history is mounted as status text and rounded corners have no light gutter", () => {
   const css = fs.readFileSync(root + "popup-overrides.css", "utf8");
   const html = fs.readFileSync(root + "popup.html", "utf8");
   assert.match(html, /popup-overrides\.css/);
   assert.match(css, /#popup main \{ padding: 0; \}/);
-  assert.match(css, /\.popup-card \{ border: 0; border-radius: 0;/);
+  assert.match(css, /html, body \{ margin: 0; background: #314256; \}/);
+  assert.match(css, /\.popup-card \{ border: 0; border-radius: 12px; box-shadow: none; overflow: hidden; \}/);
   assert.match(popup, /lastFillEl\.textContent/);
   assert.match(popup, /storage\.onChanged\.addListener/);
 });
