@@ -8,11 +8,11 @@ const script = entry("qbo-invoices.js");
 const runner = process.env.OPTILENS_PLAYWRIGHT_PATH;
 const endpoint = "/api/automation/qbo-invoices";
 const ready = Array.from({length:40}, (_,i) => ({sourceInvoiceId:String(95000+i), customer:i<10?"Example West":"Example East", account:"DEMO", memo:"Test memo", tracking:"", invoiceDate:"2026-12-08", total:100+i, segment:"Local", taxCode:"Exempt", lane:"ready", holds:[]}));
-const exception = { ...ready[0], sourceInvoiceId:"96000", lane:"exception", error:"Already in QuickBooks", advice:{kind:"customer", action:"Review existing match"} };
+const exception = { ...ready[0], sourceInvoiceId:"96000", lane:"exception", memo:"Sample memo: "+("LongUnbrokenMemo".repeat(45)), shipVia:"LongCourierReference".repeat(40), error:"Already in QuickBooks", advice:{kind:"customer", action:"Review existing match"} };
 const all = [...ready, exception];
 
 test("toolbar release is cache-busted and keeps the existing invoice exception guard", () => {
-  assert.match(entry("automation.html"), /qbo-invoices\.css\?v=invoice-toolbar-20261209/);
+  assert.match(entry("automation.html"), /qbo-invoices\.css\?v=invoice-wrap-20261209/);
   assert.match(entry("automation.html"), /qbo-invoices\.js\?v=invoice-toolbar-20261209/);
   assert.match(script, /window\.confirm\("Link existing " \+ kind/);
   assert.match(script, /await postJson\(path, \{ proof: check\.proof \}\)/);
@@ -53,6 +53,15 @@ test("Edge: approved layout, filtered selection cap, confirmation, and read-only
     const strip=page.getByRole("group",{name:"Invoice filters and actions"});
     await strip.locator('[data-lane="exception"]').click();
     assert.equal(await page.getByRole("button",{name:"Review existing invoice"}).count(),1,"#155 remains in the real markup");
+    const facts=page.locator(".qbo-detail .qbo-facts").first();
+    await facts.waitFor();
+    for (const width of [1366,390,320]) {
+      await page.setViewportSize({width,height:850});
+      const measured=await facts.evaluate(el => [...el.querySelectorAll("dd")].map(field => ({width:field.clientWidth,scroll:field.scrollWidth})));
+      assert.ok(measured.every(field=>field.scroll<=field.width+1),"expanded invoice fields fit at "+width+": "+JSON.stringify(measured));
+      assert.equal(await facts.locator(".qbo-fact-wide dd").evaluate(el=>getComputedStyle(el).whiteSpace),"pre-wrap");
+    }
+    await page.setViewportSize({width:1366,height:850});
     await strip.locator('[data-lane="ready"]').click();
     const post=strip.locator('[data-action="post-selected"]');
     await post.waitFor();
