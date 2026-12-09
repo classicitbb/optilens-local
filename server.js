@@ -30,6 +30,9 @@ const { createHostRecoveryObserver } = require("./lib/host-recovery-observer");
 
 const dataDir   = path.join(__dirname, "data");
 const vaultFile = path.join(dataDir, "vault.json");
+const { createBeSwiftAutoDrive } = require("./lib/beswift-auto-drive");
+const beswiftAutoDrive = createBeSwiftAutoDrive(path.join(dataDir, "beswift-auto-drive-owner.json"));
+const BESWIFT_BETA_ORIGIN = "chrome-extension://jdnkiokjepfphfjhedkdilniagobhkoe";
 const VAULT_SALT = "optilens-credentials-v1";
 const applicationStartedAt = new Date().toISOString();
 const updateManager = createUpdateManager(__dirname, applicationStartedAt);
@@ -2294,12 +2297,24 @@ const server = http.createServer(async (req, res) => {
     return handleApi(res, async () => beswiftBetaRelease());
   }
 
-  // Auto-drive harness: the beta extension polls this for a queued job and
-  // starts it itself, so a create-job → run → fix → re-run loop needs no popup
-  // click. Same GET/no-auth posture as the sibling job endpoints; it returns
-  // only a claim code that is itself the bearer secret.
+  // Old Beta builds must not bypass workstation ownership by fetching a claim code.
   if (url.pathname === "/api/beswift-extension/next-job" && req.method === "GET") {
-    return handleApi(res, async () => ({ job: await getNextQueuedBeSwiftAutomationJob() }));
+    return sendJson(res, { job: null, error: "Update BeSwift Beta and turn Auto-drive on again." }, 410);
+  }
+
+  const autoDriveAction = url.pathname.match(/^\/api\/beswift-extension\/auto-drive\/(enable|disable|status|claim)$/)?.[1];
+  if (autoDriveAction && req.method === "POST") {
+    return handleApi(res, async () => {
+      if (DEV_PREVIEW || req.headers.origin !== BESWIFT_BETA_ORIGIN) {
+        throw Object.assign(new Error("Auto-drive requires the installed BeSwift Beta extension."), { statusCode: 403 });
+      }
+      if (autoDriveAction === "enable") await requirePermission(req, "delivery.write");
+      const { token } = await readJsonBody(req, 1024);
+      if (autoDriveAction === "claim") {
+        return beswiftAutoDrive.claim(token, getNextQueuedBeSwiftAutomationJob, claimBeSwiftAutomationJob);
+      }
+      return beswiftAutoDrive[autoDriveAction](token);
+    });
   }
 
   const extensionClaimMatch = url.pathname.match(/^\/api\/beswift-extension\/jobs\/([^/]+)$/);

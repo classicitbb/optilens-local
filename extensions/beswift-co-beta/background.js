@@ -106,7 +106,7 @@ function notePaymentEvent(watch, what, origin) {
 // ---------------------------------------------------------------------------
 const AUTO_DRIVE_ALARM = "optilens-beswift-autodrive";
 let autoDriveBusy = false;
-let autoDriveTabId = null;
+// Active form tabs are never closed by Auto-drive, including during takeover.
 
 chrome.alarms.create(AUTO_DRIVE_ALARM, { periodInMinutes: 0.25 });
 chrome.alarms.onAlarm.addListener((alarm) => {
@@ -120,8 +120,8 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 // fingerprint of the extension's own files and reloads itself when it changes.
 // Guarded to idle only — reloading mid-fill would kill a running certificate.
 // The new stamp is stored BEFORE reload() so a failed reload can't loop.
-async function reloadIfStale(base) {
-  if (autoDriveBusy) return false;
+async function reloadIfStale(base, allowCurrentPoll = false) {
+  if ((autoDriveBusy && !allowCurrentPoll) || tabJobs.size) return false;
   let stamp = null;
   try {
     const response = await fetch(`${base}/api/beswift-extension/build`, { cache: "no-store" });
@@ -146,39 +146,85 @@ async function reloadIfStale(base) {
   return true;
 }
 
+async function autoDriveRequest(baseUrl, action, token) {
+  const response = await fetch(baseUrl + "/api/beswift-extension/auto-drive/" + action, {
+    method: "POST", credentials: action === "enable" ? "include" : "omit", cache: "no-store",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }),
+    signal: AbortSignal.timeout(10000),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const message = response.status === 401 ? "Sign in to OptiLens Delivery & Export on this browser, then enable Auto-drive again." : data.error;
+    throw Object.assign(new Error(message || "Auto-drive server is unavailable."), { status: response.status });
+  }
+  return data;
+}
+
+let autoDriveControl = Promise.resolve();
+function controlAutoDrive(action, base) {
+  const work = autoDriveControl.then(async () => {
+    const { autoDriveToken, autoDriveBase } = await chrome.storage.local.get(["autoDriveToken", "autoDriveBase"]);
+    if (action === "enable") {
+      if (!/^https?:\/\//i.test(base)) throw new Error("Enter the OptiLens URL first.");
+      const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, "0")).join("");
+      await autoDriveRequest(base, "enable", token);
+      await chrome.storage.local.set({ autoDrive: true, autoDriveToken: token, autoDriveBase: base, baseUrl: base });
+      return { enabled: true };
+    }
+    if (!autoDriveToken || !autoDriveBase) {
+      await chrome.storage.local.set({ autoDrive: false });
+      return { enabled: false };
+    }
+    const data = await autoDriveRequest(autoDriveBase, action, autoDriveToken);
+    if (!data.ownsAutoDrive) {
+      await chrome.storage.local.set({ autoDrive: false });
+      await chrome.storage.local.remove(["autoDriveToken", "autoDriveBase"]);
+    }
+    return { enabled: Boolean(data.ownsAutoDrive) };
+  });
+  autoDriveControl = work.catch(() => {});
+  return work;
+}
+
 async function pollForQueuedJob() {
   if (autoDriveBusy) return;
-  const { autoDrive, baseUrl } = await chrome.storage.local.get(["autoDrive", "baseUrl"]);
-  if (!autoDrive || !baseUrl) return;
-  const base = String(baseUrl).replace(/\/$/, "");
-
-  // Pick up new code before claiming anything, so a job always runs against
-  // the freshest build rather than one deploy behind.
-  if (await reloadIfStale(base)) return;
-
-  let job = null;
-  try {
-    const response = await fetch(`${base}/api/beswift-extension/next-job`, { cache: "no-store" });
-    if (!response.ok) return;
-    job = (await response.json())?.job || null;
-  } catch {
-    return; // server unreachable — try again on the next alarm
-  }
-  if (!job?.claimCode) return;
-
   autoDriveBusy = true;
   try {
-    // Close the previous run's tab so each attempt starts from a clean
-    // certificate form rather than stacking half-filled tabs.
-    if (autoDriveTabId !== null) {
-      await new Promise((resolve) => chrome.tabs.remove(autoDriveTabId, () => { void chrome.runtime.lastError; resolve(); }));
-      autoDriveTabId = null;
+    await autoDriveControl;
+    const { autoDrive, autoDriveBase: base, autoDriveToken: token } = await chrome.storage.local.get(["autoDrive", "autoDriveBase", "autoDriveToken"]);
+    if (!autoDrive || !base || !token) return; // never promote a legacy toggle
+    if (await reloadIfStale(base, true)) return;
+    // Keep the existing run open for operator review. Do not start another
+    // on this browser until the current automatic fill has left an active state.
+    const { activeAutoDriveJob } = await chrome.storage.local.get(["activeAutoDriveJob"]);
+    if (activeAutoDriveJob) {
+      const owner = await autoDriveRequest(base, "status", token);
+      if (!owner.ownsAutoDrive) {
+        await controlAutoDrive("status");
+        return;
+      }
+      // A manually closed form cannot still be filling. Release only this
+      // local gate; never change the shipment status or retry an uncertain job.
+      const tabExists = !activeAutoDriveJob.tabId || await chromeTab(activeAutoDriveJob.tabId).then(() => true, () => false);
+      if (tabExists) {
+        const status = await fetchJobStatus(activeAutoDriveJob.base, activeAutoDriveJob.id);
+        if (!status || !["filled_review", "submitted", "paid", "error", "cancelled"].includes(status.status)) return;
+      }
+      await chrome.storage.local.remove("activeAutoDriveJob");
     }
-    const result = await startJob(base, job.claimCode);
-    autoDriveTabId = result?.tabId ?? null;
-  } catch {
-    // startJob already reported the failure server-side; the next alarm will
-    // pick up whatever job is queued after the operator/agent fixes the cause.
+    let data;
+    try {
+      data = await autoDriveRequest(base, "claim", token);
+    } catch (error) {
+      if (error.status === 409) await controlAutoDrive("status");
+      return; // network failure is not a new ownership grant
+    }
+    if (!data.claimed) return;
+    const result = await startJob(base, null, data.claimed);
+    if (result?.automationJobId) await chrome.storage.local.set({
+      lastAutomationJobId: result.automationJobId,
+      activeAutoDriveJob: { base, id: result.automationJobId, tabId: result.tabId },
+    });
   } finally {
     autoDriveBusy = false;
   }
@@ -193,6 +239,13 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type === "autoDriveControl") {
+    if (sender.tab || !["enable", "disable", "status"].includes(message.action)) return false;
+    controlAutoDrive(message.action, message.baseUrl)
+      .then((result) => sendResponse({ ok: true, ...result }))
+      .catch((error) => sendResponse({ ok: false, error: error.message }));
+    return true;
+  }
   if (message?.type === "reportStatus") {
     // The BeSwift page is HTTPS; a fetch() to our http:// OptiLens server made
     // from the content script (page context) gets blocked as mixed content.
@@ -359,10 +412,13 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   tabJobs.delete(tabId);
 });
 
-async function startJob(baseUrl, claimCode) {
-  const response = await fetch(`${baseUrl}/api/beswift-extension/jobs/${encodeURIComponent(claimCode)}`, { cache: "no-store" });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || "Claim failed");
+async function startJob(baseUrl, claimCode, claimedData) {
+  let data = claimedData;
+  if (!data) {
+    const response = await fetch(`${baseUrl}/api/beswift-extension/jobs/${encodeURIComponent(claimCode)}`, { cache: "no-store" });
+    data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "Claim failed");
+  }
 
   const automationJobId = data.job?.automationJobId;
 
@@ -382,7 +438,10 @@ async function startJob(baseUrl, claimCode) {
     let clickResult = { alreadySignedIn: false };
 
     if (!isSsoUrl(currentTab.url)) {
-      clickResult = await sendToTab(tab.id, { type: "clickSignIn", baseUrl, automationJobId });
+      // The sign-in click can unload the sending page before it replies.
+      // A dropped reply is not proof of success: the SSO wait below
+      // must still observe the login page before credentials are sent.
+      clickResult = await sendToTabAllowingNavigation(tab.id, { type: "clickSignIn", baseUrl, automationJobId });
       await settle(800);
       currentTab = await chromeTab(tab.id);
     }
@@ -440,11 +499,11 @@ function appOriginForPortalUrl(portalUrl) {
 }
 
 function isSsoUrl(url) {
-  return /^https:\/\/sso\./i.test(String(url || ""));
+  return /^https:\/\/sso\.(?:training\.)?beswift\.gov\.bb(?:[/?#]|$)/i.test(String(url || ""));
 }
 
 function isBeswiftAppUrl(url) {
-  return /^https:\/\/(?:training\.)?beswift\.gov\.bb/i.test(String(url || ""));
+  return /^https:\/\/(?:training\.)?beswift\.gov\.bb(?:[/?#]|$)/i.test(String(url || ""));
 }
 
 function chromeTab(tabId) {

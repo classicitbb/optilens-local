@@ -1,0 +1,5 @@
+/* The popup is the card; remove the light gutter around the stock UI bundle. */
+html, body { margin: 0; background: var(--surface); }
+#popup main { padding: 0; }
+#popup .popup-card { border: 0; border-radius: 0; box-shadow: none; }
+.popup-last-fill { color: var(--muted); font-size: .8125rem; overflow-wrap: anywhere; }
