@@ -1522,6 +1522,7 @@ async function routeRequest(req, res) {
   if (url.pathname === "/api/system/updates" && req.method === "GET") {
     return handleApi(res, async () => {
       await requirePermission(req, "platform.admin");
+      if (url.searchParams.get("progress") === "1") return { updateRun: readUpdateRunState() };
       await gitUpdateChecker.refresh();
       return buildUpdateStatus();
     });
@@ -1533,11 +1534,11 @@ async function routeRequest(req, res) {
       await gitUpdateChecker.refresh();
       const status = buildUpdateStatus();
 
-      if (scheduledUpdate) {
+      if (status.applying) {
         return {
           ...status,
           applying: true,
-          message: "An update is already being applied. Waiting for the service to restart."
+          message: "An update is already in progress."
         };
       }
       if (!status.available) return { ...status, applying: false, message: "OptiLens Local is already up to date." };
@@ -1548,9 +1549,9 @@ async function routeRequest(req, res) {
         throw error;
       }
 
-      if (status.plan.restartService) {
+      if (status.plan.pullGit || status.plan.restartService) {
         scheduleApplicationUpdate(status);
-        return { ...status, applying: true, message: "Applying update. This page will reload when the service is ready." };
+        return { ...status, applying: true, applyingSince: scheduledUpdate.requestedAt, message: status.plan.restartService ? "Preparing the OptiLens runtime update." : "Applying the browser update without restarting OptiLens." };
       }
 
       return { ...status, applying: false, message: "Browser files are ready. Reloading this page now." };
@@ -1567,6 +1568,7 @@ async function routeRequest(req, res) {
   if (url.pathname === "/api/monitor/updates" && req.method === "GET") {
     return handleApi(res, async () => {
       requireLoopbackMonitor(req);
+      if (url.searchParams.get("progress") === "1") return { updateRun: readUpdateRunState() };
       await gitUpdateChecker.refresh();
       return buildUpdateStatus();
     });
@@ -1577,11 +1579,11 @@ async function routeRequest(req, res) {
       requireLoopbackMonitor(req);
       await gitUpdateChecker.refresh();
       const status = buildUpdateStatus();
-      if (scheduledUpdate) {
+      if (status.applying) {
         return {
           ...status,
           applying: true,
-          message: "An update is already being applied. Waiting for the service to restart."
+          message: "An update is already in progress."
         };
       }
       if (!status.available) return { ...status, applying: false, message: "OptiLens Local is already up to date." };
@@ -1591,9 +1593,9 @@ async function routeRequest(req, res) {
         error.statusCode = 409;
         throw error;
       }
-      if (!status.plan.restartService) return { ...status, applying: false, message: "Browser files are ready; reload the monitor or browser." };
+      if (!status.plan.pullGit && !status.plan.restartService) return { ...status, applying: false, message: "Browser files are already on disk. Reload to see them." };
       scheduleApplicationUpdate(status);
-      return { ...status, applying: true, message: "Applying update and restarting the service." };
+      return { ...status, applying: true, applyingSince: scheduledUpdate.requestedAt, message: status.plan.restartService ? "Preparing the OptiLens runtime update." : "Applying the browser update without restarting OptiLens." };
     });
   }
 

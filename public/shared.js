@@ -911,10 +911,10 @@ async function applyAvailableUpdate() {
       return;
     }
 
-    // Full service restart path.
+    // Poll the durable updater verdict for both in-place and runtime releases.
     showUpdateProgress("applying");
     startUpdateProgressPolling();
-    await waitForUpdatedService(previousStartedAt);
+    await waitForUpdatedService(previousStartedAt, result.plan?.restartService ?? needsRestart, result.applyingSince || new Date().toISOString());
   } catch (error) {
     UPDATE_STATE.applying = false;
     stopUpdateProgressPolling();
@@ -923,42 +923,36 @@ async function applyAvailableUpdate() {
   }
 }
 
-async function waitForUpdatedService(previousStartedAt) {
-  const DEADLINE_MS = 180000; // 3 minutes
-  const deadline = Date.now() + DEADLINE_MS;
-  let pollInterval = 1000;
-  const BACKOFF_AFTER_MS = 30000;
-  const backoffAt = Date.now() + BACKOFF_AFTER_MS;
-  let serviceRestarted = false;
-
-  // Phase 1: Wait for the old service to go down and a new one to come up.
-  setUpdateStep("applying", "done");
-  setUpdateStep("restarting", "active");
+async function waitForUpdatedService(previousStartedAt, needsRestart, requestedAt) {
+  const deadline = Date.now() + 15 * 60 * 1000;
+  let verified = false;
+  const requested = Date.parse(requestedAt);
+  setUpdateStep("restarting", needsRestart ? "active" : "done", needsRestart ? undefined : "No restart needed");
 
   while (Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, pollInterval));
-    if (Date.now() > backoffAt) pollInterval = 3000;
-
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    let run;
+    try { ({ updateRun: run } = await authFetch("/api/system/updates?progress=1")); } catch { continue; }
+    const runStarted = Date.parse(run?.startedAt);
+    if (!Number.isFinite(requested) || !Number.isFinite(runStarted) || runStarted < requested) continue;
+    if (run.status === "failed" || run.status === "deferred") throw new Error(run.error || run.message || "Update did not complete.");
+    if (run.status !== "completed") continue;
     try {
       const response = await fetch("/api/health", { cache: "no-store" });
       if (!response.ok) continue;
       const health = await response.json();
-      if (health.application?.startedAt && health.application.startedAt !== previousStartedAt) {
-        serviceRestarted = true;
+      const startedAt = health.application?.startedAt;
+      if (health.ok && startedAt && (needsRestart ? startedAt !== previousStartedAt : startedAt === previousStartedAt)) {
+        verified = true;
         break;
       }
-    } catch {
-      // Expected while the old service stops and the replacement starts.
-    }
+    } catch { /* health is retried during an expected restart */ }
   }
-
-  if (!serviceRestarted) {
-    setUpdateStep("restarting", "error", "Timed out");
-    throw new Error("The updated service did not become healthy within three minutes. Check data/local-update.log.");
-  }
+  if (!verified) throw new Error("The update did not report verified health within 15 minutes.");
+  setUpdateStep("applying", "done");
 
   // Phase 2: Verify the authenticated session survived the restart.
-  setUpdateStep("restarting", "done");
+  setUpdateStep("restarting", "done", needsRestart ? undefined : "No restart needed");
   setUpdateStep("verifying", "active");
 
   try {
@@ -984,7 +978,7 @@ async function waitForUpdatedService(previousStartedAt) {
   await new Promise((resolve) => setTimeout(resolve, 1500));
 
   // If auth is still valid, do an in-place soft recovery. Otherwise reload.
-  if (AUTH_STATE.user) {
+  if (AUTH_STATE.user && needsRestart) {
     dismissUpdateProgress();
     window.dispatchEvent(new CustomEvent("optilens:connection-restored"));
     // Re-check for any further updates that arrived with the pull.
@@ -2116,14 +2110,14 @@ function startUpdateProgressPolling() {
   if (UPDATE_STATE.progressTimer) clearInterval(UPDATE_STATE.progressTimer);
   const poll = async () => {
     try {
-      const status = await authFetch("/api/system/updates");
+      const status = await authFetch("/api/system/updates?progress=1");
       const run = status.updateRun;
       if (run) {
         const bar = document.querySelector("#updateProgressBar");
         if (bar) bar.style.width = `${Math.max(0, Math.min(100, Number(run.percent) || 0))}%`;
         const message = document.querySelector("#updateProgressMessage");
         if (message) message.textContent = run.message || run.phase || "Updating…";
-        if (run.status === "failed") showUpdateProgressError(run.error || run.message || "Update failed.");
+        // Terminal outcomes are matched to this request by waitForUpdatedService; stale runs must not mark it failed.
       }
       const logs = await authFetch("/api/system/updates/logs");
       const updateLog = (logs.logs || []).find((log) => String(log.path).endsWith("data/local-update.log"));
