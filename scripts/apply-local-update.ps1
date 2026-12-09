@@ -5,7 +5,10 @@ param(
     [switch] $PullGit,
     [string] $GitRemote = "origin",
     [string] $GitBranch = "",
-    [switch] $RunMigrations
+    [switch] $RunMigrations,
+    [switch] $OwnRunner,
+    [int] $ExpectedProcessId = 0,
+    [ValidateRange(1,300)] [int] $DrainTimeoutSeconds = 120
 )
 
 $ErrorActionPreference = "Stop"
@@ -26,6 +29,13 @@ $stateFile = Join-Path $logDirectory "update-state.json"
 $pulledRevision = ""
 $migrationsStarted = $false
 $serviceStoppedForDependencies = $false
+$script:stopPerformed = $false
+$script:newRuntimeStarted = $false
+$script:ownLock = $false
+$script:staticOnly = $false
+$script:runningHealth = $null
+$script:highestProgress = 0
+$drainMarker = Join-Path $logDirectory "update-drain.requested"
 $updateStartedAt = (Get-Date).ToUniversalTime().ToString("o")
 
 if (-not (Test-Path $logDirectory)) {
@@ -44,6 +54,7 @@ function Write-UpdateLog {
 
 function Write-UpdateState {
     param([string] $Status, [string] $Phase, [int] $Percent, [string] $Message, [string] $ErrorMessage = "")
+    if ($Status -eq "running") { $script:highestProgress = [Math]::Max($script:highestProgress, $Percent); $Percent = $script:highestProgress }
     $state = [ordered]@{
         runId = if ($script:updateRunId) { $script:updateRunId } else { [guid]::NewGuid().ToString() }
         status = $Status
@@ -70,6 +81,7 @@ function Write-UpdateStatus {
         originalRevision = $originalRevision
         pulledRevision = $pulledRevision
         smokeCheck = [ordered]@{ ran = ($null -ne $script:smokeCheckPassed); passed = $script:smokeCheckPassed }
+        staticOnly = $script:staticOnly
         testSuite = $testSuiteResult
     }
     $temporary = "$statusFile.tmp"
@@ -82,7 +94,8 @@ function Invoke-UpdateStep {
     $percentByStep = @{
         "git fetch" = 10; "git branch" = 14; "git fast-forward" = 18; "production dependency installation" = 32
         "server syntax check" = 42; "application tests" = 55; "application migrations" = 70
-        "application restart" = 86; "bounded self-repair" = 90
+        "browser UI build" = 25; "smoke check" = 44; "drain running work" = 73
+        "application restart" = 86; "verify health" = 93; "automatic rollback" = 94; "bounded self-repair" = 95
     }
     $percent = if ($percentByStep.ContainsKey($Name)) { $percentByStep[$Name] } else { 5 }
     $started = Get-Date
@@ -97,6 +110,71 @@ function Invoke-UpdateStep {
         Write-UpdateLog "[$Name] failed after $([Math]::Round(((Get-Date) - $started).TotalSeconds, 1))s: $($_.Exception.Message)"
         throw
     }
+}
+
+function Read-LiveHealth {
+    return Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/health/live" -TimeoutSec 4
+}
+
+function Read-DrainStatus {
+    return Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/monitor/update-drain" -TimeoutSec 4
+}
+
+function Test-ScheduledWorkRunning {
+    $names = @("OptiLens QuickBooks Invoice Sync", "OptiLens Innovations Sync", "OptiLens Innovations Sync Requests",
+        "OptiLens Inventory Snapshot", "OptiLens RX Alias Catalog Sync", "OptiLens Chemistry Catalog Sync",
+        "OptiLens Rx Submissions", "OptiLens Stock Submissions")
+    $running = @(Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskName -in $names -and ($_.State -eq "Running" -or [string]$_.State -eq "4") })
+    return ($running.Count -gt 0)
+}
+
+function Stop-OwnedRuntime {
+    param([int] $TargetId)
+    if ($TargetId -lt 1) { throw "The running OptiLens process identity is unknown." }
+    if (Get-Service -Name "OptiLensLocal" -ErrorAction SilentlyContinue) {
+        throw "Service-managed installations need their existing service-control workflow. No process was stopped."
+    }
+    $process = Get-CimInstance Win32_Process -Filter "ProcessId=$TargetId"
+    $owner = if ($process) { Invoke-CimMethod -InputObject $process -MethodName GetOwnerSid }
+    $currentSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    if (-not $process -or $process.Name -ne "node.exe" -or $owner.Sid -ne $currentSid) {
+        throw "OptiLens is not owned by this updater context. Use Apply Update in the running OptiLens app."
+    }
+    $verified = Read-DrainStatus
+    if ($verified.pid -ne $TargetId -or -not $verified.requested -or $verified.activeRequests -ne 0 -or $verified.workersBusy -or $verified.externalSyncBusy -or (Test-ScheduledWorkRunning)) {
+        throw "OptiLens was no longer drained at handoff. No process was stopped."
+    }
+    Write-DrainMarker $TargetId "stop"
+    Wait-Process -Id $TargetId -Timeout 15 -ErrorAction SilentlyContinue
+    if (Get-Process -Id $TargetId -ErrorAction SilentlyContinue) { throw "The drained OptiLens process did not exit. It was not force-stopped." }
+    $script:stopPerformed = $true
+}
+
+function Write-DrainMarker {
+    param([int] $TargetId, [string] $Stage)
+    $token = @{ pid = $TargetId; requestedAt = (Get-Date).ToUniversalTime().ToString("o"); stage = $Stage } | ConvertTo-Json -Compress
+    $temporary = "$drainMarker.$PID.tmp"
+    [IO.File]::WriteAllText($temporary, $token, [Text.UTF8Encoding]::new($false))
+    Move-Item -LiteralPath $temporary -Destination $drainMarker -Force
+}
+
+function Request-IdleRuntime {
+    param([int] $TargetId)
+    $state = Read-DrainStatus
+    if ($state.pid -ne $TargetId) { throw "The running service changed before maintenance began. No process was stopped." }
+    Write-DrainMarker $TargetId "drain"
+    $deadline = [DateTime]::UtcNow.AddSeconds($DrainTimeoutSeconds)
+    do {
+        try { $state = Read-DrainStatus } catch { throw "Unable to verify running OptiLens work safely. No process was stopped." }
+        if ($state.requested -and $state.pid -eq $TargetId -and $state.activeRequests -eq 0 -and -not $state.workersBusy -and -not $state.externalSyncBusy -and -not (Test-ScheduledWorkRunning)) { return }
+        Start-Sleep -Milliseconds 500
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "OptiLens is still busy. The release was deferred; no work was interrupted."
+}
+
+function Start-OwnedRuntime {
+    & (Join-Path $PSScriptRoot "start-app.ps1") -ProjectRoot $ProjectRoot -Port $Port *>> $logFile
+    if ($LASTEXITCODE -ne 0) { throw "The OptiLens launcher failed." }
 }
 
 function Import-OptiLensEnvironment {
@@ -135,7 +213,8 @@ function Import-OptiLensEnvironment {
 }
 
 function Restore-PreviousRevision {
-    if (-not $originalRevision -or $migrationsStarted) { return }
+    if (-not $originalRevision -or ($migrationsStarted -and -not $OwnRunner)) { return }
+    if (-not $script:gitState -and -not $script:stopPerformed) { return }
     Write-UpdateLog "Restoring source revision $originalRevision after failed pre-restart update."
     if (-not (Restore-SourceState)) {
         Write-UpdateLog "Could not restore source revision. Manual intervention is required."
@@ -145,7 +224,9 @@ function Restore-PreviousRevision {
     # first. If it never ran, the running service still has the old modules loaded and a
     # reinstall here would fail with EPERM on the locked native files, so leave them alone.
     if ($script:serviceStoppedForDependencies -and (Invoke-NpmCi) -ne 0) { Write-UpdateLog "Could not restore dependencies. Manual intervention is required." }
-    if ($script:serviceStoppedForDependencies) {
+    if ($OwnRunner -and $script:stopPerformed -and -not $script:newRuntimeStarted) {
+        try { Start-OwnedRuntime } catch { Write-UpdateLog "Previous runtime could not restart: $($_.Exception.Message)" }
+    } elseif ($script:serviceStoppedForDependencies) {
         & (Join-Path $PSScriptRoot "restart-app.ps1") -ProjectRoot $ProjectRoot -Port $Port *>> $logFile
         if ($LASTEXITCODE -ne 0) { Write-UpdateLog "Could not restart the service after dependency restore. Manual intervention is required." }
     }
@@ -222,8 +303,12 @@ function Install-ProductionDependencies {
     # npm ci replaces node_modules. Stop the service first so Windows cannot
     # retain a loaded module and turn a recoverable update into an EPERM.
     if (-not $script:serviceStoppedForDependencies) {
-        & (Join-Path $PSScriptRoot "stop-app.ps1") -ProjectRoot $ProjectRoot -Port $Port *>> $logFile
-        if ($LASTEXITCODE -ne 0) { throw "Could not stop the service before reinstalling dependencies." }
+        if ($OwnRunner) {
+            Invoke-UpdateStep "drain running work" { Request-IdleRuntime $ExpectedProcessId; Stop-OwnedRuntime $ExpectedProcessId }
+        } else {
+            & (Join-Path $PSScriptRoot "stop-app.ps1") -ProjectRoot $ProjectRoot -Port $Port *>> $logFile
+            if ($LASTEXITCODE -ne 0) { throw "Could not stop the service before reinstalling dependencies." }
+        }
         $script:serviceStoppedForDependencies = $true
     }
     $exitCode = Invoke-NpmCi
@@ -231,9 +316,6 @@ function Install-ProductionDependencies {
         # Antivirus or a lingering node.exe can hold a native module for a few seconds after the
         # service stops. Clear any node process still running from this checkout and retry once.
         Write-UpdateLog "npm ci failed (exit $exitCode); releasing file locks and retrying once."
-        Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
-            Where-Object { $_.CommandLine -and $_.CommandLine -like "*$ProjectRoot*" -and $_.ProcessId -ne $PID } |
-            ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate -ErrorAction SilentlyContinue | Out-Null }
         Start-Sleep -Seconds 5
         $exitCode = Invoke-NpmCi
     }
@@ -245,12 +327,19 @@ function Install-ProductionDependencies {
 # read-only Innovations source database. A process that boots but can't
 # reach its databases is not "healthy" for anyone using this app.
 function Test-DeepHealth {
-    param([int] $Attempts = 20, [int] $DelayMs = 500)
+    param([int] $Attempts = 20, [int] $DelayMs = 500, [string] $ExpectedRevision = "", [string] $RequireNewerThan = "")
     for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
         Start-Sleep -Milliseconds $DelayMs
         try {
             $health = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/health" -TimeoutSec 4
-            if ($health.ok -eq $true -and $health.service -eq "optilens-local") { return $health }
+            if ($health.ok -ne $true -or $health.service -ne "optilens-local") { continue }
+            $live = Read-LiveHealth
+            if (-not $live.ok -or ($ExpectedRevision -and $live.application.gitRevision -ne $ExpectedRevision)) { continue }
+            if ($RequireNewerThan -and [DateTimeOffset]::Parse($live.application.startedAt) -le [DateTimeOffset]::Parse($RequireNewerThan)) { continue }
+            if ($script:runningHealth.liveGateway.running -and (-not $live.liveGateway.running -or $live.liveGateway.stale -or -not $live.liveGateway.lastSeenAt)) { continue }
+            if ($script:runningHealth.workers.qbo -and -not $live.workers.qbo) { continue }
+            if ($script:runningHealth.workers.innovations -and -not $live.workers.innovations) { continue }
+            return $live
         } catch { }
     }
     return $null
@@ -271,17 +360,32 @@ function Invoke-AutomaticRollback {
     Write-UpdateStatus -State "rolling_back" -Message "New revision failed health check; reverting to $originalRevision."
     try {
         Invoke-UpdateStep "automatic rollback" {
+            if ($OwnRunner -and $script:newRuntimeStarted) {
+                $failed = try { Read-DrainStatus } catch { $null }
+                if ($failed) {
+                    if ($failed.pid -eq $ExpectedProcessId) { throw "Rollback could not identify the replacement process." }
+                    Request-IdleRuntime $failed.pid
+                    Stop-OwnedRuntime $failed.pid
+                } else {
+                    $listener = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
+                    if ($listener) { throw "Rollback cannot identify the process using the OptiLens port." }
+                }
+            }
             if (-not (Restore-SourceState)) { throw "Rollback could not restore the previous source revision." }
-            $exitCode = Invoke-NpmCi
-            if ($exitCode -ne 0) { throw "Rollback dependency reinstall failed with exit code $exitCode." }
-            & (Join-Path $PSScriptRoot "restart-app.ps1") -ProjectRoot $ProjectRoot -Port $Port *>> $logFile
-            if ($LASTEXITCODE -ne 0) { throw "Rollback restart failed with exit code $LASTEXITCODE." }
+            if ($script:serviceStoppedForDependencies) {
+                $exitCode = Invoke-NpmCi
+                if ($exitCode -ne 0) { throw "Rollback dependency reinstall failed with exit code $exitCode." }
+            }
+            if ($OwnRunner) { Start-OwnedRuntime } else {
+                & (Join-Path $PSScriptRoot "restart-app.ps1") -ProjectRoot $ProjectRoot -Port $Port *>> $logFile
+                if ($LASTEXITCODE -ne 0) { throw "Rollback restart failed with exit code $LASTEXITCODE." }
+            }
         }
     } catch {
         Write-UpdateLog "Automatic rollback itself failed: $($_.Exception.Message)"
         return $false
     }
-    $health = Test-DeepHealth
+    $health = Test-DeepHealth -ExpectedRevision $(if ($OwnRunner) { $originalRevision } else { "" })
     if ($health) {
         Write-UpdateLog "Rollback succeeded; service is healthy again on $originalRevision."
         return $true
@@ -303,7 +407,12 @@ try {
         Remove-Item -LiteralPath $maintenanceLock -Force -ErrorAction SilentlyContinue
     }
 
-    Set-Content -LiteralPath $maintenanceLock -Value "$(Get-Date -Format o) update in progress"
+    $lockHandle = [IO.File]::Open($maintenanceLock, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::Read)
+    $script:ownLock = $true
+    if ($OwnRunner) {
+        $script:runningHealth = Read-LiveHealth
+        if (-not $script:runningHealth.ok -or (Read-DrainStatus).pid -ne $ExpectedProcessId) { throw "Updater must be started by the currently running OptiLens service." }
+    }
     Write-UpdateState "running" "discover" 2 "Update started."
     Write-UpdateLog "Update started. Git pull: $PullGit; dependencies: $InstallDependencies; migrations: $RunMigrations"
     $originalRevision = (& git -c "safe.directory=$ProjectRoot" rev-parse HEAD).Trim()
@@ -357,6 +466,7 @@ try {
                 $scope = $scopeJson | ConvertFrom-Json
                 $InstallDependencies = [bool]$scope.installDependencies
                 $RunMigrations = [bool]$scope.runMigrations
+                $script:staticOnly = ($scope.restartService -eq $false -and -not $InstallDependencies -and -not $RunMigrations)
                 Write-UpdateLog "Update scope from diff: dependencies=$($scope.installDependencies) migrations=$($scope.runMigrations) areas=$(($scope.changedAreas | ForEach-Object { $_.id }) -join ',')"
             } else {
                 Write-UpdateLog "Could not compute update scope from diff; keeping requested dependency/migration flags as a safe default."
@@ -398,6 +508,7 @@ try {
     # The full test suite is advisory, not a release valve: a flaky or
     # unrelated test failure no longer blocks a change that already passed
     # the smoke check. Its result is recorded and surfaced, never thrown.
+    Write-UpdateState "running" "application tests" 55 "Running application tests."
     Write-UpdateLog "[application tests] started (advisory)."
     $testStarted = Get-Date
     $testOutput = & npm.cmd test 2>&1
@@ -410,6 +521,20 @@ try {
     Add-Content -LiteralPath $logFile -Value ($testOutput -join "`n")
     Write-UpdateLog "[application tests] $(if ($testPassed) { 'passed' } else { 'FAILED (advisory; not blocking this update)' }) in $([math]::Round(((Get-Date) - $testStarted).TotalSeconds, 1))s."
 
+    if ($script:staticOnly) {
+        Write-UpdateState "running" "verify health" 93 "Verifying static update without restarting OptiLens."
+        $health = Test-DeepHealth
+        if (-not $health -or ($OwnRunner -and $health.application.startedAt -ne $script:runningHealth.application.startedAt)) {
+            throw "Could not verify the running service after the static update."
+        }
+        Write-UpdateState "completed" "complete" 100 "Static update applied. OptiLens was not restarted."
+        Write-UpdateStatus -State "succeeded" -Message "Static update applied without restarting the service."
+        return
+    }
+    if ($OwnRunner -and -not $script:stopPerformed) {
+        Invoke-UpdateStep "drain running work" { Request-IdleRuntime $ExpectedProcessId }
+    }
+
     if ($RunMigrations) {
         Import-OptiLensEnvironment
         $migrationsStarted = $true
@@ -419,12 +544,25 @@ try {
         }
     }
 
-    Invoke-UpdateStep "application restart" {
-        & (Join-Path $PSScriptRoot "restart-app.ps1") -ProjectRoot $ProjectRoot -Port $Port *>> $logFile
-        if ($LASTEXITCODE -ne 0) { throw "Application restart failed with exit code $LASTEXITCODE." }
+    $startFailure = $false
+    try { Invoke-UpdateStep "application restart" {
+        if ($OwnRunner) {
+            if (-not $script:stopPerformed) { Stop-OwnedRuntime $ExpectedProcessId }
+            $script:newRuntimeStarted = $true
+            Start-OwnedRuntime
+        } else {
+            & (Join-Path $PSScriptRoot "restart-app.ps1") -ProjectRoot $ProjectRoot -Port $Port *>> $logFile
+            if ($LASTEXITCODE -ne 0) { throw "Application restart failed with exit code $LASTEXITCODE." }
+        }
+    } } catch {
+        if (-not $OwnRunner -or -not $script:stopPerformed) { throw }
+        $startFailure = $true
+        Write-UpdateLog "The new runtime could not start; attempting safe rollback."
     }
 
-    $health = Test-DeepHealth
+    Write-UpdateState "running" "verify health" 93 "Checking OptiLens databases, revision and workers."
+    $expected = if ($pulledRevision) { $pulledRevision } else { $originalRevision }
+    $health = if ($startFailure) { $null } elseif ($OwnRunner) { Test-DeepHealth -ExpectedRevision $expected -RequireNewerThan $script:runningHealth.application.startedAt } else { Test-DeepHealth }
     if (-not $health) {
         Write-UpdateLog "Service did not report healthy (deep check) after restart."
         $canRollBack = $PullGit -and $pulledRevision -and ($pulledRevision -ne $originalRevision)
@@ -438,6 +576,7 @@ try {
             exit 1
         }
 
+        if ($OwnRunner) { throw "The new OptiLens process could not be verified, and safe rollback could not be confirmed. Inspect the host before retrying." }
         Write-UpdateLog "Running bounded self-repair."
         Invoke-UpdateStep "bounded self-repair" {
             & (Join-Path $PSScriptRoot "repair-host.ps1") -ProjectRoot $ProjectRoot -Port $Port -Reason "Update did not come up healthy" *>> $logFile
@@ -464,11 +603,18 @@ try {
     Write-UpdateLog $finalMessage
     Write-UpdateStatus -State "succeeded" -Message $finalMessage
 } catch {
-    Write-UpdateState "failed" "failed" 0 "Update failed." $_.Exception.Message
-    Write-UpdateLog "Update failed: $($_.Exception.Message)"
-    Write-UpdateStatus -State "failed" -Message $_.Exception.Message
-    Restore-PreviousRevision
+    if (-not $script:ownLock) { throw }
+    $deferred = $_.Exception.Message -match "release was deferred"
+    $result = if ($deferred) { "deferred" } else { "failed" }
+    Write-UpdateState $result $result 0 $(if ($deferred) { "Update deferred while OptiLens was busy." } else { "Update failed." }) $_.Exception.Message
+    Write-UpdateLog "Update ${result}: $($_.Exception.Message)"
+    Write-UpdateStatus -State $result -Message $_.Exception.Message
+    if (-not $script:newRuntimeStarted) { Restore-PreviousRevision }
     exit 1
 } finally {
-    Remove-Item -LiteralPath $maintenanceLock -Force -ErrorAction SilentlyContinue
+    if ($script:ownLock) {
+        Remove-Item -LiteralPath $drainMarker -Force -ErrorAction SilentlyContinue
+        $lockHandle.Dispose()
+        Remove-Item -LiteralPath $maintenanceLock -Force -ErrorAction SilentlyContinue
+    }
 }
