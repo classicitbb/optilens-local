@@ -74,7 +74,7 @@ test("planForChangedPaths flags migrations only when the database area changed",
 test("planForChangedPaths does not match a path that merely starts with an area name", () => {
   const plan = planForChangedPaths(["scripts-external/notes.txt", "publication.md"]);
   assert.deepEqual(plan.changedAreas, []);
-  assert.equal(plan.restartService, false);
+  assert.equal(plan.restartService, true, "unknown paths restart conservatively");
 });
 
 test("tails host log files without failing when they are missing", () => {
@@ -121,4 +121,10 @@ test("guarded updater keeps its smoke-check verdict in durable script scope", ()
   const script = fs.readFileSync(path.join(__dirname, "..", "scripts", "apply-local-update.ps1"), "utf8");
   assert.match(script, /\$script:smokeCheckPassed = \(\$LASTEXITCODE -eq 0\)/);
   assert.match(script, /smokeCheck = \[ordered\]@\{ ran = \(\$null -ne \$script:smokeCheckPassed\); passed = \$script:smokeCheckPassed \}/);
+});
+
+
+test("server-imported public modules are not hot-swapped", () => {
+  assert.equal(planForChangedPaths(["public/rx-capture-validation.js"]).restartService, true);
+  assert.equal(planForChangedPaths(["public/styles/payment.css", "public/page.html"]).restartService, false);
 });
