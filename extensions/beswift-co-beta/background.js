@@ -382,7 +382,10 @@ async function startJob(baseUrl, claimCode) {
     let clickResult = { alreadySignedIn: false };
 
     if (!isSsoUrl(currentTab.url)) {
-      clickResult = await sendToTab(tab.id, { type: "clickSignIn", baseUrl, automationJobId });
+      // The sign-in click can unload the sending page before it replies.
+      // A dropped reply is not proof of success: the SSO wait below
+      // must still observe the login page before credentials are sent.
+      clickResult = await sendToTabAllowingNavigation(tab.id, { type: "clickSignIn", baseUrl, automationJobId });
       await settle(800);
       currentTab = await chromeTab(tab.id);
     }
