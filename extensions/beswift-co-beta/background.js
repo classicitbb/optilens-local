@@ -203,8 +203,13 @@ async function pollForQueuedJob() {
         await controlAutoDrive("status");
         return;
       }
-      const status = await fetchJobStatus(activeAutoDriveJob.base, activeAutoDriveJob.id);
-      if (!status || !["filled_review", "submitted", "paid", "error", "cancelled"].includes(status.status)) return;
+      // A manually closed form cannot still be filling. Release only this
+      // local gate; never change the shipment status or retry an uncertain job.
+      const tabExists = !activeAutoDriveJob.tabId || await chromeTab(activeAutoDriveJob.tabId).then(() => true, () => false);
+      if (tabExists) {
+        const status = await fetchJobStatus(activeAutoDriveJob.base, activeAutoDriveJob.id);
+        if (!status || !["filled_review", "submitted", "paid", "error", "cancelled"].includes(status.status)) return;
+      }
       await chrome.storage.local.remove("activeAutoDriveJob");
     }
     let data;
@@ -218,7 +223,7 @@ async function pollForQueuedJob() {
     const result = await startJob(base, null, data.claimed);
     if (result?.automationJobId) await chrome.storage.local.set({
       lastAutomationJobId: result.automationJobId,
-      activeAutoDriveJob: { base, id: result.automationJobId },
+      activeAutoDriveJob: { base, id: result.automationJobId, tabId: result.tabId },
     });
   } finally {
     autoDriveBusy = false;
