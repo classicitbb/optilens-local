@@ -133,3 +133,12 @@
   .qbo-review .qbo-filter-row .qbo-date-fields input { min-height: 36px; }
   .qbo-review .qbo-filter-row .qbo-date-range { margin-inline-start: 0; }
 }
+
+/* Keep compact numeric cells, but never force descriptions or expanded text onto one line. */
+.qbo-table .qbo-row > .qbo-customer { padding-block: 3px; white-space: normal; overflow-wrap: anywhere; }
+.qbo-table .qbo-row > .qbo-customer > small { display: block; white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }
+.qbo-table .qbo-detail > td { white-space: normal; overflow-wrap: anywhere; }
+.qbo-table .qbo-facts { grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr)); }
+.qbo-table .qbo-facts > div { min-width: 0; }
+.qbo-table .qbo-facts :is(dt, dd) { white-space: normal; overflow-wrap: anywhere; }
+.qbo-table .qbo-fact-wide > dd { white-space: pre-wrap; }
