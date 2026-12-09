@@ -185,8 +185,15 @@
   }
 
   function renderLanes() {
-    if (state.view === "reconcile") { renderReconLanes(); return; }
+    const actionGroup = slot("actions");
+    if (state.view === "reconcile") {
+      slot("date-range").before(actionGroup);
+      renderReconLanes();
+      return;
+    }
+    actionGroup.remove();
     renderInvoiceLanes();
+    slot("lanes").querySelector('[data-lane="ready"]').after(actionGroup);
   }
 
   function dateQuery(initial = {}) {
@@ -218,6 +225,9 @@
     const query = state.query.trim().toLowerCase();
     return rows().filter((row) => (query || state.lane === "all" || row.lane === state.lane) && matchesQuery(row, query)).sort(compareRows(state.sort));
   };
+  // Leave room for ready invoices already selected from another filtered view.
+  const nextBatch = () => visibleRows().filter((row) => row.lane === "ready" && !state.selected.has(row.sourceInvoiceId))
+    .slice(0, Math.max(0, BATCH_LIMIT - state.selected.size));
   const jobRunning = () => state.job?.state === "running";
   const canPost = () => Boolean(state.review?.canPost) && !jobRunning();
 
@@ -244,9 +254,9 @@
   function renderInvoiceActions() {
     const selected = state.selected.size;
     const confirming = state.confirming === "batch";
-    const readyOnPage = visibleRows().filter((row) => row.lane === "ready").length;
+    const batchSize = nextBatch().length;
     slot("actions").innerHTML = `
-        ${readyOnPage && canPost() ? `<button type="button" class="button secondary" data-action="select-batch">Select next ${Math.min(BATCH_LIMIT, readyOnPage)}</button>` : ""}
+        ${batchSize && canPost() ? `<button type="button" class="button secondary" data-action="select-batch">Select next ${batchSize}</button>` : ""}
       ${selected ? `<button type="button" class="button secondary" data-action="clear-selection">Clear (${selected})</button>` : ""}
       <button type="button" class="button primary" data-action="post-selected" ${selected && canPost() ? "" : "disabled"}>${confirming ? `Confirm: post ${selected} to QuickBooks` : `Post ${selected || ""} selected`.replace("  ", " ")}</button>
       `;
@@ -488,7 +498,7 @@
     lane: (el) => { state.lane = el.dataset.lane; state.visible = PAGE_SIZE; clearConfirm(); render(); },
     expand: (el) => { const id = el.dataset.invoice; if (state.expanded.has(id)) state.expanded.delete(id); else state.expanded.add(id); renderTable(); },
     select: (el) => { if (el.checked && state.selected.size >= BATCH_LIMIT) { el.checked = false; state.error = `Post at most ${BATCH_LIMIT} invoices at a time.`; renderNotice(); return; } if (el.checked) state.selected.add(el.dataset.invoice); else state.selected.delete(el.dataset.invoice); clearConfirm(); renderActions(); },
-    "select-batch": () => { visibleRows().filter((row) => row.lane === "ready").slice(0, BATCH_LIMIT).forEach((row) => state.selected.add(row.sourceInvoiceId)); state.error = ""; clearConfirm(); render(); },
+    "select-batch": () => { nextBatch().forEach((row) => state.selected.add(row.sourceInvoiceId)); state.error = ""; clearConfirm(); render(); },
     "clear-selection": () => { state.selected.clear(); clearConfirm(); render(); },
     "toggle-auto": async () => {
       const turnOn = !state.review.autoPost;
@@ -533,8 +543,9 @@
   };
 
   root.innerHTML = `
-    <div class="qbo-filter-row">
+    <div class="qbo-filter-row" role="group" aria-label="Invoice filters and actions">
       <div class="qbo-lanes" data-slot="lanes"></div>
+      <div class="qbo-actions" data-slot="actions"></div>
       <form class="qbo-date-range" data-slot="date-range" aria-label="Invoice date range">
         <div class="qbo-date-fields">
           <label>From <input type="date" name="fromDate"></label>
@@ -546,7 +557,6 @@
     </div>
     <div class="qbo-toolbar">
       <label class="qbo-search"><input type="search" data-page-filter data-role="search" aria-label="Find an invoice" placeholder="Invoice, customer, patient or tracking number" autocomplete="off"></label>
-      <div class="qbo-actions" data-slot="actions"></div>
     </div>
     <div class="qbo-notice" data-slot="notice" role="status" aria-live="polite"></div>
     <div class="qbo-table-wrap" data-slot="table"></div>
