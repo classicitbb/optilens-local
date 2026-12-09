@@ -39,6 +39,16 @@ Those copies read the host checkout directly and ignore the `.crx` entirely —
 they pick up a change on the next extension reload, which `reloadIfStale` does
 automatically while idle, but only when auto-drive is on.
 
+## Auto-drive ownership
+
+Only one workstation can claim queued jobs automatically. Sign in to OptiLens
+Delivery & Export in the same browser and at the same OptiLens address used by
+the popup. Enable Auto-drive there to take over; a saved checkbox from a prior
+build never enables it automatically. The last successful enable takes over.
+An already-claimed certificate continues on its original workstation. Manual
+Claim and Fill remains available. The running OptiLens server must be updated
+before updating the extension; older Beta builds can no longer auto-claim.
+
 ## Pointing the extension at the app (`baseUrl`)
 
 The popup's OptiLens URL is stored as `baseUrl` and the background worker reads
