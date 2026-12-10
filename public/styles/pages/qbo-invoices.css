@@ -114,3 +114,31 @@
 .qbo-lane-compare { margin-left: auto; }
 .qbo-customer small { display: block; }
 
+
+/* Full-width invoice strip: the compact controls wrap instead of clipping on touch. */
+.qbo-review .qbo-filter-row { width: 100%; box-sizing: border-box; min-width: 0; padding: 4px; gap: 4px 6px; border: 1px solid var(--color-border); border-radius: 7px; background: var(--color-surface-raised); }
+.qbo-review .qbo-filter-row .qbo-lanes { display: contents; }
+.qbo-review .qbo-filter-row .qbo-lane, .qbo-review .qbo-filter-row .qbo-actions .button { box-sizing: border-box; min-height: 28px; padding: 3px 6px; align-items: center; border-radius: 4px; font-size: 11px; line-height: 1.2; white-space: nowrap; }
+.qbo-review .qbo-filter-row .qbo-lane strong { font-size: 11px; }
+.qbo-review .qbo-filter-row .qbo-lane small { font-size: 10px; }
+.qbo-review .qbo-filter-row .qbo-actions { gap: 4px; min-width: 0; padding-inline-end: 5px; border-inline-end: 1px solid var(--color-border); }
+.qbo-review .qbo-filter-row .qbo-actions:has([data-action="recon-refresh"]) { margin-inline-start: auto; padding-inline-end: 0; border-inline-end: 0; }
+.qbo-review .qbo-filter-row .qbo-date-range { margin-inline-start: auto; gap: 4px; min-width: 0; }
+.qbo-review .qbo-filter-row .qbo-date-fields { border-radius: 4px; padding-inline: 4px; }
+.qbo-review .qbo-filter-row .qbo-date-fields label { font-size: 11px; }
+.qbo-review .qbo-filter-row .qbo-date-fields input { width: 6.4rem; min-height: 26px; }
+.qbo-scheduled-card #qboInvoiceSyncDetail { margin-block: 2px 0; font-size: 10px; line-height: 1.2; }
+@media (pointer: coarse), (max-width: 680px) {
+  .qbo-review .qbo-filter-row .qbo-lane, .qbo-review .qbo-filter-row .qbo-actions .button,
+  .qbo-review .qbo-filter-row .qbo-date-fields input { min-height: 36px; }
+  .qbo-review .qbo-filter-row .qbo-date-range { margin-inline-start: 0; }
+}
+
+/* Keep compact numeric cells, but never force descriptions or expanded text onto one line. */
+.qbo-table .qbo-row > .qbo-customer { padding-block: 3px; white-space: normal; overflow-wrap: anywhere; }
+.qbo-table .qbo-row > .qbo-customer > small { display: block; white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }
+.qbo-table .qbo-detail > td { white-space: normal; overflow-wrap: anywhere; }
+.qbo-table .qbo-facts { grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr)); }
+.qbo-table .qbo-facts > div { min-width: 0; }
+.qbo-table .qbo-facts :is(dt, dd) { white-space: normal; overflow-wrap: anywhere; }
+.qbo-table .qbo-fact-wide > dd { white-space: pre-wrap; }

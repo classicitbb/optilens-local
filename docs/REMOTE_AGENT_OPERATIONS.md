@@ -135,6 +135,25 @@ The guarded script refuses a dirty checkout, installs production dependencies,
 runs syntax checks and tests, applies requested migrations, restarts the app,
 and re-kicks the host monitor and watchdog task.
 
+### Automatic update handoff
+
+Approve an exact tested commit before it reaches the host deployment branch. Hosts that auto-apply
+updates can start as soon as the branch is merged; a one-time installation on an older runtime must
+therefore wait for tracked background jobs and Windows sync tasks to be idle before merge. Use the
+existing app-owned updater (OptiLens Host Monitor → Apply Update, or let the service's existing
+deploy-branch check launch it). Do not run a forced restart from an unrelated Windows session.
+
+After this version has started, known static-only releases keep the same process. Runtime releases
+drain tracked requests, in-process workers and installed sync tasks. The old Node process exits itself
+only after reaching idle; the updater neither kills an arbitrary port owner nor installs a privileged
+service. If work will not drain in time it defers the release. The host is kept healthy on the old
+revision when readiness fails and a safe rollback can be completed. A Windows service-based install
+uses its established service-control workflow instead; the app-owned path will not stop it.
+
+Verify the live Git revision and start time, database health, previously enabled workers, and the
+durable update result after bootstrap. Then apply a reviewed static-only release as the first live
+acceptance test: confirm its assets are served and the runtime start time does not change.
+
 ## Health recovery
 
 Every deployment must end with a successful health check. `verify` requires
