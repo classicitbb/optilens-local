@@ -595,3 +595,8 @@ Status: Complete — no active handoff.
 - Safety: `OPTILENS_DEV_PREVIEW=1` disables workers, write-back, TLS, update checks and host controls. The previous `.claude/launch.json` started a full second service from the working copy (port 8081) with every worker enabled; it was stopped and the launch configuration now runs the dev preview.
 - Validation: the new tests pass on the Windows host (21 passed, 1 skipped), including publish and revert against scratch git repositories. The live apply step is exercised by the deployment that ships this change.
 - Production recovery: the Innovations hot and warm sync tiers had been deferring silently behind an abandoned sync lock (its process no longer existed). The lock was renamed with the existing `abandoned` suffix convention, not deleted.
+
+## Lab aging alerts
+
+Status: source prepared; read-only and receiver preview required before enablement.
+See docs/lab-order-aging-worker.md for the guarded release and rollback switches.

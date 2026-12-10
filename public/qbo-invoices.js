@@ -185,8 +185,15 @@
   }
 
   function renderLanes() {
-    if (state.view === "reconcile") { renderReconLanes(); return; }
+    const actionGroup = slot("actions");
+    if (state.view === "reconcile") {
+      slot("date-range").before(actionGroup);
+      renderReconLanes();
+      return;
+    }
+    actionGroup.remove();
     renderInvoiceLanes();
+    slot("lanes").querySelector('[data-lane="ready"]').after(actionGroup);
   }
 
   function dateQuery(initial = {}) {
@@ -218,6 +225,9 @@
     const query = state.query.trim().toLowerCase();
     return rows().filter((row) => (query || state.lane === "all" || row.lane === state.lane) && matchesQuery(row, query)).sort(compareRows(state.sort));
   };
+  // Leave room for ready invoices already selected from another filtered view.
+  const nextBatch = () => visibleRows().filter((row) => row.lane === "ready" && !state.selected.has(row.sourceInvoiceId))
+    .slice(0, Math.max(0, BATCH_LIMIT - state.selected.size));
   const jobRunning = () => state.job?.state === "running";
   const canPost = () => Boolean(state.review?.canPost) && !jobRunning();
 
@@ -244,9 +254,9 @@
   function renderInvoiceActions() {
     const selected = state.selected.size;
     const confirming = state.confirming === "batch";
-    const readyOnPage = visibleRows().filter((row) => row.lane === "ready").length;
+    const batchSize = nextBatch().length;
     slot("actions").innerHTML = `
-        ${readyOnPage && canPost() ? `<button type="button" class="button secondary" data-action="select-batch">Select next ${Math.min(BATCH_LIMIT, readyOnPage)}</button>` : ""}
+        ${batchSize && canPost() ? `<button type="button" class="button secondary" data-action="select-batch">Select next ${batchSize}</button>` : ""}
       ${selected ? `<button type="button" class="button secondary" data-action="clear-selection">Clear (${selected})</button>` : ""}
       <button type="button" class="button primary" data-action="post-selected" ${selected && canPost() ? "" : "disabled"}>${confirming ? `Confirm: post ${selected} to QuickBooks` : `Post ${selected || ""} selected`.replace("  ", " ")}</button>
       `;
@@ -306,6 +316,7 @@
         <p>${escapeHtml(action)}</p>
         <div class="qbo-fix">
           ${kind === "customer" ? customerControls : ""}${kind === "tax" ? taxControls : ""}
+          <button type="button" class="button secondary" data-action="review-existing-transaction" data-invoice="${id}" ${busy ? "disabled" : ""} data-kind="${row.isCredit ? "credit" : "invoice"}">Review existing ${row.isCredit ? "credit" : "invoice"}</button>
           <button type="button" class="button secondary" data-action="recheck" data-invoice="${id}" ${state.working === row.sourceInvoiceId ? "disabled" : ""}>Re-check</button>
         </div>
         ${state.fixError && (kind === "customer" || kind === "tax") ? `<p class="qbo-notice-error">${escapeHtml(state.fixError)}</p>` : ""}
@@ -487,7 +498,7 @@
     lane: (el) => { state.lane = el.dataset.lane; state.visible = PAGE_SIZE; clearConfirm(); render(); },
     expand: (el) => { const id = el.dataset.invoice; if (state.expanded.has(id)) state.expanded.delete(id); else state.expanded.add(id); renderTable(); },
     select: (el) => { if (el.checked && state.selected.size >= BATCH_LIMIT) { el.checked = false; state.error = `Post at most ${BATCH_LIMIT} invoices at a time.`; renderNotice(); return; } if (el.checked) state.selected.add(el.dataset.invoice); else state.selected.delete(el.dataset.invoice); clearConfirm(); renderActions(); },
-    "select-batch": () => { visibleRows().filter((row) => row.lane === "ready").slice(0, BATCH_LIMIT).forEach((row) => state.selected.add(row.sourceInvoiceId)); state.error = ""; clearConfirm(); render(); },
+    "select-batch": () => { nextBatch().forEach((row) => state.selected.add(row.sourceInvoiceId)); state.error = ""; clearConfirm(); render(); },
     "clear-selection": () => { state.selected.clear(); clearConfirm(); render(); },
     "toggle-auto": async () => {
       const turnOn = !state.review.autoPost;
@@ -500,6 +511,21 @@
     "post-selected": () => (state.confirming === "batch" ? post([...state.selected]) : askConfirm("batch")),
     "post-one": (el) => (state.confirming === el.dataset.invoice ? post([el.dataset.invoice]) : askConfirm(el.dataset.invoice)),
     sort: (el) => { const key = el.dataset.key; state.sort = { key, dir: state.sort.key === key && state.sort.dir === "asc" ? "desc" : "asc" }; renderTable(); },
+    "review-existing-transaction": (el) => fixAction(el, async () => {
+      const kind = el.dataset.kind === "credit" ? "credit" : "invoice";
+      const path = "/" + encodeURIComponent(el.dataset.invoice) + "/link-existing-" + kind;
+      const check = await api(path);
+      if (check.linked) { state.info = "This " + kind + " is already linked."; return; }
+      if (!check.eligible) throw new Error(check.reason);
+      const total = (check.totalCents / 100).toFixed(2);
+      const tax = (check.taxCents / 100).toFixed(2);
+      if (!window.confirm("Link existing " + kind + " " + el.dataset.invoice + "? The confirmed customer and date (" + check.date +
+        ") match. Gross: " + check.currency + " " + total + "; tax: " + tax +
+        ". This saves an audited link in OptiLens only. It does not change QuickBooks.")) return;
+      await postJson(path, { proof: check.proof });
+      state.info = "Match confirmed and exception cleared in OptiLens. QuickBooks was not changed.";
+    }),
+
     recheck: (el) => fixAction(el, () => recheck([el.dataset.invoice], "Re-checked: ")),
     "map-customer": (el) => { const typed = fixInput(el, "customer").value.trim(); return fixAction(el, async () => {
       const customer = (state.fix?.customers || []).find((candidate) => candidate.displayName === typed);
@@ -517,8 +543,9 @@
   };
 
   root.innerHTML = `
-    <div class="qbo-filter-row">
+    <div class="qbo-filter-row" role="group" aria-label="Invoice filters and actions">
       <div class="qbo-lanes" data-slot="lanes"></div>
+      <div class="qbo-actions" data-slot="actions"></div>
       <form class="qbo-date-range" data-slot="date-range" aria-label="Invoice date range">
         <div class="qbo-date-fields">
           <label>From <input type="date" name="fromDate"></label>
@@ -530,7 +557,6 @@
     </div>
     <div class="qbo-toolbar">
       <label class="qbo-search"><input type="search" data-page-filter data-role="search" aria-label="Find an invoice" placeholder="Invoice, customer, patient or tracking number" autocomplete="off"></label>
-      <div class="qbo-actions" data-slot="actions"></div>
     </div>
     <div class="qbo-notice" data-slot="notice" role="status" aria-live="polite"></div>
     <div class="qbo-table-wrap" data-slot="table"></div>

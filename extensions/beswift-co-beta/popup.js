@@ -19,32 +19,75 @@ let pollTimer = null;
 
 const autoDriveInput = document.querySelector("#autoDrive");
 const fillSpeedInput = document.querySelector("#fillSpeed");
+const eightTimesOption = document.createElement("option");
+eightTimesOption.value = "8";
+eightTimesOption.textContent = "8×";
+fillSpeedInput.appendChild(eightTimesOption);
+
+const lastFillEl = document.createElement("p");
+lastFillEl.className = "popup-last-fill";
+lastFillEl.setAttribute("role", "status");
+fillSpeedInput.closest(".popup-preferences").appendChild(lastFillEl);
+
+function renderLastFill(record) {
+  const when = new Date(record?.filledAt);
+  lastFillEl.textContent = /^SHP-\d+$/.test(record?.reference || "") && Number.isFinite(when.getTime())
+    ? "Last filled: " + record.reference + " · " + when.toLocaleString()
+    : "No confirmed fills recorded on this browser yet.";
+}
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes.lastSuccessfullyFilledShipment) {
+    renderLastFill(changes.lastSuccessfullyFilledShipment.newValue);
+  }
+});
 
 // Divides every artificial delay in the fill (content.js reads it at the start
 // of each run). 2x is the default; drop it back to 1x if a run starts missing
 // fields, since the portal's own async lookups are what the pacing is for.
+function normalizeFillSpeed(value) {
+  const speed = Number(value);
+  return [1, 2, 3, 4, 8].includes(speed) ? speed : 2;
+}
+
 fillSpeedInput.addEventListener("change", () => {
-  const fillSpeed = Number(fillSpeedInput.value) || 2;
+  const fillSpeed = normalizeFillSpeed(fillSpeedInput.value);
   chrome.storage.local.set({ fillSpeed });
   statusEl.textContent = `Fill speed ${fillSpeed}x — applies to the next run.`;
 });
 
-// Auto-drive: background.js polls /api/beswift-extension/next-job on an alarm
-// and starts whatever job is queued, so an agent can create a job server-side
-// and have it run (and re-run after a code fix) with no popup click. Persisting
-// baseUrl here matters — the worker reads it from storage, not from this form.
-autoDriveInput.addEventListener("change", () => {
-  const baseUrl = baseInput.value.trim().replace(/\/$/, "");
-  chrome.storage.local.set({ autoDrive: autoDriveInput.checked, baseUrl });
-  statusEl.textContent = autoDriveInput.checked
-    ? "Auto-drive on — queued jobs will start themselves."
-    : "Auto-drive off.";
+// Ownership is confirmed by the server, never by a cached checkbox alone.
+let confirmedAutoDrive = false;
+autoDriveInput.disabled = true;
+async function refreshAutoDrive(action, showSuccess = false) {
+  autoDriveInput.disabled = true;
+  try {
+    const baseUrl = baseInput.value.trim().replace(/\/$/, "");
+    const result = await chrome.runtime.sendMessage({ type: "autoDriveControl", action, baseUrl });
+    if (!result?.ok) throw new Error(result?.error || "Could not verify Auto-drive.");
+    confirmedAutoDrive = result.enabled;
+    if (showSuccess) statusEl.textContent = result.enabled ? "Auto-drive is active on this workstation." : "Auto-drive off.";
+  } catch (error) {
+    if (action === "status") confirmedAutoDrive = false;
+    statusEl.textContent = error.message || "Could not verify Auto-drive.";
+  } finally {
+    autoDriveInput.checked = confirmedAutoDrive;
+    autoDriveInput.disabled = false;
+  }
+}
+autoDriveInput.addEventListener("change", () => refreshAutoDrive(autoDriveInput.checked ? "enable" : "disable", true));
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes.autoDrive?.newValue === false) {
+    confirmedAutoDrive = false;
+    autoDriveInput.checked = false;
+  }
 });
 
-chrome.storage.local.get(["baseUrl", "lastAutomationJobId", "autoDrive", "fillSpeed"], (data) => {
+chrome.storage.local.get(["baseUrl", "lastAutomationJobId", "autoDrive", "fillSpeed", "lastSuccessfullyFilledShipment"], (data) => {
+  renderLastFill(data.lastSuccessfullyFilledShipment);
   if (data.baseUrl) baseInput.value = data.baseUrl;
-  autoDriveInput.checked = Boolean(data.autoDrive);
-  fillSpeedInput.value = String(data.fillSpeed || 2);
+  void refreshAutoDrive("status");
+  fillSpeedInput.value = String(normalizeFillSpeed(data.fillSpeed));
   // The extension popup unloads whenever it loses focus (normal Chrome
   // behavior) — the fill/pause loop lives on in content.js/the server
   // regardless, so reopening the popup just needs to pick the live status

@@ -9,10 +9,10 @@
   <link rel="icon" href="/icons/optilens.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/styles/pages/automation.css?v=automation-tabs-20261118">
-  <link rel="stylesheet" href="/styles/pages/qbo-invoices.css?v=invoice-totals-20261120">
+  <link rel="stylesheet" href="/styles/pages/qbo-invoices.css?v=invoice-wrap-20261209">
   <link rel="stylesheet" href="/styles/system.css">
-  <link rel="stylesheet" href="/styles/pages/qbo-payments.css?v=payments-20261119">
   <link rel="stylesheet" href="/styles/pages/change-in-inventory.css">
+  <link rel="stylesheet" href="/styles/pages/qbo-payments.css?v=payments-strip-20261209">
 </head>
 <body class="module-body automation-page">
 
@@ -88,16 +88,18 @@
 
       <section class="workflow-panel" id="payments" hidden>
         <article class="scheduled-task-card" aria-labelledby="qboPaymentTitle">
-          <div class="scheduled-task-main"><div><h3 id="qboPaymentTitle">Innovations → QuickBooks payments</h3>
-            <p>Review receipts, invoice allocations and existing payments. Posting is not available yet.</p></div></div>
+          <div class="scheduled-task-main qbo-payment-heading"><div><h3 id="qboPaymentTitle">Innovations → QuickBooks payments</h3>
+            <p>Compare receipts, allocations and existing payments. Read-only.</p></div></div>
           <div id="qboPaymentWorkspace">
-            <form class="payment-toolbar">
-              <label>Receipt date from <input type="date" name="from" required></label>
-              <label>Through <input type="date" name="to" required></label>
-              <label>Newest receipts <input type="number" name="limit" min="1" max="100" value="50" required></label>
-              <button type="submit" class="button" data-payment-compare>Compare with QuickBooks</button>
-            </form>
-            <div class="qbo-lanes" data-payment-lanes aria-label="Payment filters"></div>
+            <div class="payment-filter-strip" role="group" aria-label="Payment filters and comparison">
+              <div class="qbo-lanes" data-payment-lanes aria-label="Payment filters"></div>
+              <form class="payment-toolbar">
+                <label>From <input type="date" name="from" required></label>
+                <label>Through <input type="date" name="to" required></label>
+                <label>Newest <input type="number" name="limit" min="1" max="100" value="50" required></label>
+                <button type="submit" class="button" data-payment-compare>Compare with QuickBooks</button>
+              </form>
+            </div>
             <label class="qbo-search">Find a receipt <input type="search" data-payment-search data-page-filter placeholder="Receipt, customer or invoice" autocomplete="off"></label>
             <p class="payment-notice" data-payment-notice role="status" aria-live="polite">Read-only. No receipts or accounting entries will be changed.</p>
             <div class="qbo-table-wrap payment-table-wrap" data-payment-table role="region" aria-label="Payment comparison" tabindex="0"></div>
@@ -238,9 +240,9 @@
   <script src="/assets/ui/shell.js"></script>
   <script src="/shared.js"></script>
   <script src="/pwa.js"></script>
-  <script src="/qbo-invoices.js?v=invoice-totals-20261120"></script>
-  <script src="/qbo-payments.js?v=payments-20261119"></script>
-  <script src="/automation.js?v=payments-20261119"></script>
+  <script src="/qbo-invoices.js?v=invoice-toolbar-20261209"></script>
+  <script src="/qbo-payments.js?v=payments-strip-20261209"></script>
+  <script src="/automation.js?v=payments-strip-20261209"></script>
   <script src="/change-in-inventory.js"></script>
 </body>
 </html>

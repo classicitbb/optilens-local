@@ -7,8 +7,10 @@
   const labels = { all: 'All', ready: 'Ready for review', needs_review: 'Needs a look', exception: 'Exceptions', matched: 'Matched in QuickBooks' };
   let data = null, scope = 'all', query = '';
   const money = (value) => Number.isFinite(Number(value)) ? Number(value).toLocaleString('en-BB', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—';
-  function render() {
+  function renderFilters() {
     $('[data-payment-lanes]').innerHTML = Object.entries(labels).map(([key, label]) => `<button type="button" class="qbo-lane" data-payment-scope="${key}" aria-pressed="${scope === key}">${label} <strong>${data?.counts[key] ?? '—'}</strong></button>`).join('');
+  }
+  function renderTable() {
     const rows = (data?.rows || []).filter((r) => (scope === 'all' || r.status === scope) && [r.id, r.customer, r.account, r.method, ...(r.allocations || []).map((a) => a.invoiceNumber)].join(' ').toLowerCase().includes(query));
     $('[data-payment-table]').innerHTML = rows.length ? `<table class="qbo-table"><caption>Innovations receipts compared with QuickBooks — read-only</caption><thead><tr>${['Receipt', 'Date', 'Customer', 'Method', 'Amount', 'Discount', 'Status and evidence'].map((s) => `<th scope="col">${s}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr><th scope="row">${escape(r.id)}</th><td>${escape(r.date)}</td><td>${escape(r.customer)}<br><small>${escape(r.account)}</small></td><td>${escape(r.method)}</td><td class="qbo-num">${money(r.amount)}</td><td class="qbo-num">${money(r.discount)}</td><td><details><summary>${escape(labels[r.status])}</summary><div class="payment-evidence">
       <ul>${r.reasons.map((reason) => `<li>${escape(reason)}</li>`).join('')}</ul>
@@ -17,9 +19,11 @@
       ${r.matchKind === 'historical_candidate' ? '<p>Historical candidate — confirm before linking. No marker has been added.</p>' : ''}
       <p>Proposed memo:</p><pre>${escape(r.memo)}</pre></div></details></td></tr>`).join('')}</tbody></table>` : `<p class="qbo-empty">${data ? (data.rows.length ? 'No receipts match this filter.' : 'No receipts found in this date range.') : 'Choose the receipt dates and compare with QuickBooks.'}</p>`;
   }
+  function render() { renderFilters(); renderTable(); }
   async function compare(event) {
     event.preventDefault();
     const button = $('[data-payment-compare]');
+    if (button.disabled) return;
     button.disabled = true;
     root.setAttribute('aria-busy', 'true');
     $('[data-payment-notice]').textContent = 'Reading receipts and comparing invoice allocations, payments and deposits…';
@@ -39,9 +43,13 @@
   }
   root.addEventListener('click', (event) => {
     const button = event.target.closest('[data-payment-scope]');
-    if (button) { scope = button.dataset.paymentScope; render(); }
+    if (button) {
+      scope = button.dataset.paymentScope;
+      root.querySelectorAll('[data-payment-scope]').forEach((tab) => tab.setAttribute('aria-pressed', String(tab === button)));
+      renderTable();
+    }
   });
-  $('[data-payment-search]').addEventListener('input', (event) => { query = event.target.value.toLowerCase().trim(); render(); });
+  $('[data-payment-search]').addEventListener('input', (event) => { query = event.target.value.toLowerCase().trim(); renderTable(); });
   $('form').addEventListener('submit', compare);
   const today = new Date();
   const calendarDate = (date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Barbados', year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);

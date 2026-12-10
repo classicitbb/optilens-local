@@ -20,7 +20,7 @@ const projectRoot = path.join(__dirname, "..");
 try {
   const output = execFileSync(
     "git",
-    ["-c", `safe.directory=${projectRoot}`, "-C", projectRoot, "diff", "--name-only", fromRevision, toRevision],
+    ["-c", `safe.directory=${projectRoot}`, "-C", projectRoot, "diff", "--no-renames", "--name-only", fromRevision, toRevision],
     { encoding: "utf8", windowsHide: true }
   );
   const changedPaths = output.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);

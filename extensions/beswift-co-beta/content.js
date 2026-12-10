@@ -2439,29 +2439,41 @@
   }
 
   async function reportDetailed(baseUrl, jobId, status, message, details) {
-    await new Promise((resolve) => {
+    // The service worker relays reports from the HTTPS BeSwift page.
+    const acknowledged = await new Promise((resolve) => {
       try {
-        chrome.runtime.sendMessage({ type: "reportStatus", baseUrl, jobId, status, message, details }, () => resolve());
-      } catch (error) {
-        resolve();
+        chrome.runtime.sendMessage({ type: "reportStatus", baseUrl, jobId, status, message, details }, (response) => {
+          resolve(!chrome.runtime.lastError && response?.ok === true);
+        });
+      } catch {
+        resolve(false);
       }
     });
+    if (acknowledged && ["filled_review", "submitted", "paid"].includes(status)) {
+      await rememberSuccessfullyFilledShipment(jobId);
+    }
+  }
+
+  async function rememberSuccessfullyFilledShipment(jobId) {
+    if (!fillCtx || fillCtx.job?.automationJobId !== jobId) return;
+    const id = String(fillCtx.payload?.payload?.shipmentId ?? "");
+    if (!/^\d+$/.test(id)) return;
+    const reference = "SHP-" + id;
+    const filledAt = new Date().toISOString();
+    try {
+      const { lastSuccessfullyFilledShipment: previous } = await chrome.storage.local.get(["lastSuccessfullyFilledShipment"]);
+      if (previous?.reference !== reference && (!previous?.filledAt || previous.filledAt < filledAt)) {
+        await chrome.storage.local.set({ lastSuccessfullyFilledShipment: { reference, filledAt } });
+      }
+    } catch {
+      // An unavailable popup history must not interrupt the certificate flow.
+    }
   }
 
   async function report(baseUrl, jobId, status, message) {
-    // Beta: surface milestone reports (sign-in, fill complete) on the feed too.
+    // Keep the on-page milestone feed when relaying through the worker.
     if (message) pushFeed(message, status === "filled_review" ? "check" : "info");
-    // The BeSwift page is HTTPS; a direct fetch() to our http:// OptiLens
-    // server from this content script gets blocked by the browser as mixed
-    // content. Relay through the background service worker instead, which
-    // isn't subject to the page's mixed-content restriction.
-    await new Promise((resolve) => {
-      try {
-        chrome.runtime.sendMessage({ type: "reportStatus", baseUrl, jobId, status, message }, () => resolve());
-      } catch (error) {
-        resolve();
-      }
-    });
+    await reportDetailed(baseUrl, jobId, status, message);
   }
 
   // ---------------------------------------------------------------------------
@@ -3035,18 +3047,18 @@
   }
 
   function humanDelay(minMs, maxMs) {
-    return wait(Math.round(randomDelayMs(minMs, maxMs) / fillSpeed));
+    // Retain a small minimum for 8×; portal readiness waits are separate.
+    const delay = Math.round(randomDelayMs(minMs, maxMs) / fillSpeed);
+    return wait(fillSpeed === 8 ? Math.max(50, delay) : delay);
   }
 
-  // Clamped to 1x-4x: below 1 would be slower than the tuned pacing (just use
-  // 1), and above 4 the portal's own async lookups become the limit anyway, so
-  // a bad value there would only buy flakiness.
+  // Only accept speeds offered by the popup. Readiness waits are not scaled.
   function loadFillSpeed() {
     return new Promise((resolve) => {
       try {
         chrome.storage.local.get(["fillSpeed"], (data) => {
           const value = Number(data && data.fillSpeed);
-          resolve(Number.isFinite(value) && value >= 1 && value <= 4 ? value : DEFAULT_FILL_SPEED);
+          resolve([1, 2, 3, 4, 8].includes(value) ? value : DEFAULT_FILL_SPEED);
         });
       } catch {
         resolve(DEFAULT_FILL_SPEED);

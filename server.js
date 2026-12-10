@@ -30,10 +30,15 @@ const { createHostRecoveryObserver } = require("./lib/host-recovery-observer");
 
 const dataDir   = path.join(__dirname, "data");
 const vaultFile = path.join(dataDir, "vault.json");
+const updateDrain = require("./lib/update-drain").createUpdateDrain(path.join(dataDir, "update-drain.requested"));
+const { createBeSwiftAutoDrive } = require("./lib/beswift-auto-drive");
+const beswiftAutoDrive = createBeSwiftAutoDrive(path.join(dataDir, "beswift-auto-drive-owner.json"));
+const BESWIFT_BETA_ORIGIN = "chrome-extension://jdnkiokjepfphfjhedkdilniagobhkoe";
 const VAULT_SALT = "optilens-credentials-v1";
 const applicationStartedAt = new Date().toISOString();
 const updateManager = createUpdateManager(__dirname, applicationStartedAt);
-const gitUpdateChecker = createGitUpdateChecker(__dirname, { runningRevision: readRunningRevision() });
+const runningGitRevision = readRunningRevision();
+const gitUpdateChecker = createGitUpdateChecker(__dirname, { runningRevision: runningGitRevision });
 const hostIncidentReporter = createHostIncidentReporter({ dataDir });
 const hostRecoveryObserver = createHostRecoveryObserver({ projectRoot: __dirname, dataDir });
 // Pushed revisions are applied automatically unless the host administrator
@@ -270,6 +275,7 @@ const rxOrderSubmitter = require("./lib/rx-order-submitter");
 const stockOrderSubmitter = require("./lib/stock-order-submitter");
 const innovationsSyncLog = require("./lib/innovations-sync-log");
 const liveGatewayWorker = require("./lib/live-gateway-worker");
+liveGatewayWorker.paused = updateDrain.requested;
 const liveGatewayAutostart = require("./lib/live-gateway-autostart");
 const { dispatch: dispatchLiveDataRequest } = require("./lib/live-data-gateway");
 const { startSupplierMailboxPoller } = require("./lib/operations/mailbox-poller");
@@ -911,14 +917,26 @@ function readRunningRevision() {
   }
 }
 
+let lastAppliedStaticReceipt = null;
 function buildUpdateStatus() {
-  const application = updateManager.getStatus();
   const git = gitUpdateChecker.getStatus();
   const persistedRun = readUpdateRunState();
+  if (scheduledUpdate && persistedRun && ["completed", "failed", "deferred"].includes(persistedRun.status) &&
+      Date.parse(persistedRun.startedAt) >= Date.parse(scheduledUpdate.requestedAt)) scheduledUpdate = null;
+  let runningUpdater = false;
+  if (persistedRun?.status === "running") {
+    try { runningUpdater = Date.now() - fs.statSync(path.join(dataDir, "maintenance.lock")).mtimeMs < 20 * 60 * 1000; } catch {}
+  }
+  const receipt = readUpdateStatusFile();
+  if (git.head && !git.localChanges && receipt?.staticOnly === true && receipt?.state === "succeeded" && receipt.pulledRevision === git.head && receipt.updatedAt !== lastAppliedStaticReceipt) {
+    updateManager.acknowledgeBrowserFiles();
+    lastAppliedStaticReceipt = receipt.updatedAt;
+  }
+  const application = updateManager.getStatus();
   const gitChange = git.updateAvailable ? [{
     id: "git",
     label: `${git.behind} Git commit${git.behind === 1 ? "" : "s"}`,
-    restartRequired: true
+    restartRequired: git.updatePlan?.restartService !== false
   }] : [];
   const restartChange = git.restartPending && !git.updateAvailable ? [{
     id: "git-restart",
@@ -933,7 +951,7 @@ function buildUpdateStatus() {
   return {
     ...application,
     available,
-    applying: Boolean(scheduledUpdate || persistedRun?.status === "running"),
+    applying: Boolean(scheduledUpdate || runningUpdater),
     applyingSince: scheduledUpdate?.requestedAt || persistedRun?.startedAt || null,
     updateRun: persistedRun,
     changedAreas,
@@ -941,7 +959,7 @@ function buildUpdateStatus() {
     plan: {
       ...application.plan,
       reloadBrowser: available,
-      restartService: application.plan.restartService || git.updateAvailable || restartOnly,
+      restartService: application.plan.restartService || (git.updateAvailable && git.updatePlan?.restartService !== false) || restartOnly,
       installDependencies: Boolean(application.plan.installDependencies || restartScope?.installDependencies),
       runMigrations: Boolean(application.plan.runMigrations || restartScope?.runMigrations),
       pullGit: git.updateAvailable
@@ -953,7 +971,7 @@ function readUpdateRunState() {
   const stateFile = path.join(dataDir, "update-state.json");
   try {
     if (!fs.existsSync(stateFile)) return null;
-    const state = JSON.parse(fs.readFileSync(stateFile, "utf8"));
+    const state = JSON.parse(fs.readFileSync(stateFile, "utf8").replace(/^\uFEFF/, ""));
     if (!state || typeof state !== "object") return null;
     return {
       runId: typeof state.runId === "string" ? state.runId : null,
@@ -984,7 +1002,9 @@ function scheduleApplicationUpdate(status) {
     "-ExecutionPolicy", "Bypass",
     "-File", scriptPath,
     "-ProjectRoot", __dirname,
-    "-Port", String(port)
+    "-Port", String(port),
+    "-OwnRunner",
+    "-ExpectedProcessId", String(process.pid)
   ];
 
   // These are a starting default only. When a Git pull is involved, the
@@ -1053,7 +1073,7 @@ function scheduleHostRestart() {
 
 function readUpdateStatusFile() {
   try {
-    return JSON.parse(fs.readFileSync(path.join(dataDir, "update-status.json"), "utf8"));
+    return JSON.parse(fs.readFileSync(path.join(dataDir, "update-status.json"), "utf8").replace(/^\uFEFF/, ""));
   } catch {
     return null;
   }
@@ -1077,6 +1097,10 @@ function readUpdateLogs() {
   };
 }
 
+function isRecentUpdateFailure(run) {
+  return ["failed", "deferred"].includes(run?.status) && Date.now() - Date.parse(run?.updatedAt || 0) < 30 * 60 * 1000;
+}
+
 async function refreshGitUpdatesOnSchedule() {
   await gitUpdateChecker.refresh();
   const status = buildUpdateStatus();
@@ -1093,20 +1117,37 @@ async function refreshGitUpdatesOnSchedule() {
     });
     return;
   }
-  if (AUTO_APPLY_GIT_UPDATES && status.plan.pullGit && status.git.autoApplySafe && !status.git.localChanges && !scheduledUpdate) {
+  if (AUTO_APPLY_GIT_UPDATES && status.plan.pullGit && status.git.autoApplySafe && !status.git.localChanges && !status.applying && !isRecentUpdateFailure(status.updateRun)) {
     scheduleApplicationUpdate(status);
     return;
   }
   // Code already on disk but not loaded (pulled by hand): restart onto it, no pull needed. A
   // failed run backs off for 30 minutes so a broken revision cannot restart the service in a loop.
   const lastRun = status.updateRun;
-  const recentFailure = lastRun?.status === "failed" && Date.now() - Date.parse(lastRun.updatedAt || 0) < 30 * 60 * 1000;
-  if (AUTO_APPLY_GIT_UPDATES && status.git.restartPending && !status.git.updateAvailable && !status.git.localChanges && !scheduledUpdate && !recentFailure) {
+  const recentFailure = isRecentUpdateFailure(lastRun);
+  if (AUTO_APPLY_GIT_UPDATES && status.git.restartPending && !status.git.updateAvailable && !status.git.localChanges && !status.applying && !recentFailure) {
     scheduleApplicationUpdate(status);
   }
 }
 
-const server = http.createServer(async (req, res) => {
+function updateDrainStatus() {
+  return { pid: process.pid, requested: updateDrain.requested(), activeRequests: updateDrain.activeRequests(),
+    workersBusy: Boolean(qboGatewayWorker?.status().busy || innovationsSyncWorker?.status().busy || liveGatewayWorker.busy),
+    externalSyncBusy: fs.existsSync(path.join(dataDir, "logs", "qbo-invoice-sync.lock")) || fs.existsSync(innovationsSync.LOCK_FILE) };
+}
+
+const server = http.createServer((req, res) => {
+  let url;
+  try { url = new URL(req.url, "http://localhost"); } catch { return sendJson(res, { error: "Invalid request." }, 400); }
+  if (!updateDrain.tracks(req.method, url.pathname)) return routeRequest(req, res);
+  if (updateDrain.requested()) {
+    res.setHeader("Retry-After", "15");
+    return sendJson(res, { error: "OptiLens is preparing an update. Retry after the maintenance window." }, 503);
+  }
+  return updateDrain.run(() => routeRequest(req, res));
+});
+
+async function routeRequest(req, res) {
   const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
 
   // Dev preview only: the live reload feed and its client script (no data, no auth needed).
@@ -1440,6 +1481,13 @@ const server = http.createServer(async (req, res) => {
 
   // ──────────────────────────────────────────────────────────────────────────
 
+  if (url.pathname === "/api/monitor/update-drain" && req.method === "GET") {
+    return handleApi(res, () => {
+      requireLoopbackMonitor(req);
+      return updateDrainStatus();
+    });
+  }
+
   if (url.pathname === "/api/health/live") {
     return sendJson(res, {
       ok: true,
@@ -1447,10 +1495,12 @@ const server = http.createServer(async (req, res) => {
       time: new Date().toISOString(),
       application: {
         revision: updateManager.getStatus().running.revision,
+        gitRevision: runningGitRevision,
         startedAt: applicationStartedAt
       },
       // Read by scripts/ensure-app-running.ps1: a stale worker restarts the service.
-      liveGateway: { running: liveGatewayWorker.running, stale: liveGatewayWorker.isStale() }
+      liveGateway: { running: liveGatewayWorker.running, stale: liveGatewayWorker.isStale(), lastSeenAt: liveGatewayWorker.lastSeenAt },
+      workers: { qbo: Boolean(qboGatewayWorker?.status().running), innovations: Boolean(innovationsSyncWorker?.status().running) }
     });
   }
 
@@ -1474,6 +1524,7 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === "/api/system/updates" && req.method === "GET") {
     return handleApi(res, async () => {
       await requirePermission(req, "platform.admin");
+      if (url.searchParams.get("progress") === "1") return { updateRun: readUpdateRunState() };
       await gitUpdateChecker.refresh();
       return buildUpdateStatus();
     });
@@ -1485,11 +1536,11 @@ const server = http.createServer(async (req, res) => {
       await gitUpdateChecker.refresh();
       const status = buildUpdateStatus();
 
-      if (scheduledUpdate) {
+      if (status.applying) {
         return {
           ...status,
           applying: true,
-          message: "An update is already being applied. Waiting for the service to restart."
+          message: "An update is already in progress."
         };
       }
       if (!status.available) return { ...status, applying: false, message: "OptiLens Local is already up to date." };
@@ -1500,9 +1551,9 @@ const server = http.createServer(async (req, res) => {
         throw error;
       }
 
-      if (status.plan.restartService) {
+      if (status.plan.pullGit || status.plan.restartService) {
         scheduleApplicationUpdate(status);
-        return { ...status, applying: true, message: "Applying update. This page will reload when the service is ready." };
+        return { ...status, applying: true, applyingSince: scheduledUpdate.requestedAt, message: status.plan.restartService ? "Preparing the OptiLens runtime update." : "Applying the browser update without restarting OptiLens." };
       }
 
       return { ...status, applying: false, message: "Browser files are ready. Reloading this page now." };
@@ -1519,6 +1570,7 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === "/api/monitor/updates" && req.method === "GET") {
     return handleApi(res, async () => {
       requireLoopbackMonitor(req);
+      if (url.searchParams.get("progress") === "1") return { updateRun: readUpdateRunState() };
       await gitUpdateChecker.refresh();
       return buildUpdateStatus();
     });
@@ -1529,11 +1581,11 @@ const server = http.createServer(async (req, res) => {
       requireLoopbackMonitor(req);
       await gitUpdateChecker.refresh();
       const status = buildUpdateStatus();
-      if (scheduledUpdate) {
+      if (status.applying) {
         return {
           ...status,
           applying: true,
-          message: "An update is already being applied. Waiting for the service to restart."
+          message: "An update is already in progress."
         };
       }
       if (!status.available) return { ...status, applying: false, message: "OptiLens Local is already up to date." };
@@ -1543,9 +1595,9 @@ const server = http.createServer(async (req, res) => {
         error.statusCode = 409;
         throw error;
       }
-      if (!status.plan.restartService) return { ...status, applying: false, message: "Browser files are ready; reload the monitor or browser." };
+      if (!status.plan.pullGit && !status.plan.restartService) return { ...status, applying: false, message: "Browser files are already on disk. Reload to see them." };
       scheduleApplicationUpdate(status);
-      return { ...status, applying: true, message: "Applying update and restarting the service." };
+      return { ...status, applying: true, applyingSince: scheduledUpdate.requestedAt, message: status.plan.restartService ? "Preparing the OptiLens runtime update." : "Applying the browser update without restarting OptiLens." };
     });
   }
 
@@ -2296,12 +2348,24 @@ const server = http.createServer(async (req, res) => {
     return handleApi(res, async () => beswiftBetaRelease());
   }
 
-  // Auto-drive harness: the beta extension polls this for a queued job and
-  // starts it itself, so a create-job → run → fix → re-run loop needs no popup
-  // click. Same GET/no-auth posture as the sibling job endpoints; it returns
-  // only a claim code that is itself the bearer secret.
+  // Old Beta builds must not bypass workstation ownership by fetching a claim code.
   if (url.pathname === "/api/beswift-extension/next-job" && req.method === "GET") {
-    return handleApi(res, async () => ({ job: await getNextQueuedBeSwiftAutomationJob() }));
+    return sendJson(res, { job: null, error: "Update BeSwift Beta and turn Auto-drive on again." }, 410);
+  }
+
+  const autoDriveAction = url.pathname.match(/^\/api\/beswift-extension\/auto-drive\/(enable|disable|status|claim)$/)?.[1];
+  if (autoDriveAction && req.method === "POST") {
+    return handleApi(res, async () => {
+      if (DEV_PREVIEW || req.headers.origin !== BESWIFT_BETA_ORIGIN) {
+        throw Object.assign(new Error("Auto-drive requires the installed BeSwift Beta extension."), { statusCode: 403 });
+      }
+      if (autoDriveAction === "enable") await requirePermission(req, "delivery.write");
+      const { token } = await readJsonBody(req, 1024);
+      if (autoDriveAction === "claim") {
+        return beswiftAutoDrive.claim(token, getNextQueuedBeSwiftAutomationJob, claimBeSwiftAutomationJob);
+      }
+      return beswiftAutoDrive[autoDriveAction](token);
+    });
   }
 
   const extensionClaimMatch = url.pathname.match(/^\/api\/beswift-extension\/jobs\/([^/]+)$/);
@@ -3153,7 +3217,7 @@ const server = http.createServer(async (req, res) => {
     });
     res.end(DEV_PREVIEW && ext === ".html" ? devPreview.injectClient(content) : content);
   });
-});
+}
 
 function isInteractivePageRequest(requestPath) {
   const normalized = normalizeRoutePath(requestPath);
@@ -4089,6 +4153,18 @@ function beswiftBetaRelease() {
   };
 }
 
+if (!DEV_PREVIEW) {
+  const gracefulUpdateStopTimer = setInterval(() => {
+    if (!updateDrain.stopRequested()) return;
+    const state = updateDrainStatus();
+    if (state.activeRequests || state.workersBusy || state.externalSyncBusy) return;
+    clearInterval(gracefulUpdateStopTimer);
+    server.close((error) => process.exit(error ? 1 : 0));
+    server.closeIdleConnections?.();
+  }, 250);
+  gracefulUpdateStopTimer.unref();
+}
+
 server.listen(port, host, () => {
   console.log(`OptiLens Local listening on http://${host}:${port}`);
   if (DEV_PREVIEW) {
@@ -4114,14 +4190,14 @@ server.listen(port, host, () => {
   if (edition.isModuleEnabled("email")) startEmailSync();
   if (edition.isModuleEnabled("integrations")) startLiveGatewayOnBoot();
   if (edition.isModuleEnabled("integrations") && String(process.env.OPTILENS_SYNC_WORKER || "").toLowerCase() === "on") {
-    innovationsSyncWorker = createSyncWorker({ loadCredentials: loadSyncWorkerCredentials });
+    innovationsSyncWorker = createSyncWorker({ loadCredentials: loadSyncWorkerCredentials, paused: updateDrain.requested });
     innovationsSyncWorker.start();
     setSyncWorkerStatusReader(() => innovationsSyncWorker.status());
   }
   // Outbound half of the CV Web QBO gateway: finishes Connect, runs Disconnect/Reconcile.
   if (edition.isModuleEnabled("integrations") && String(process.env.OPTILENS_QBO_WORKER || "").toLowerCase() === "on") {
     const qboSync = require("./lib/qbo-invoice-sync");
-    qboGatewayWorker = createQboGatewayWorker({ syncInvoices: qboSync.syncInvoices, log: qboSync.appendLog });
+    qboGatewayWorker = createQboGatewayWorker({ syncInvoices: qboSync.syncInvoices, log: qboSync.appendLog, paused: updateDrain.requested });
     qboGatewayWorker.start();
   }
   siteSettings.refresh().catch((error) => console.error("Site settings were not loaded:", error.message));

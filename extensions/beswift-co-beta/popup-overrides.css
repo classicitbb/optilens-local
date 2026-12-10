@@ -1,0 +1,6 @@
+/* Keep the card flush. A dark canvas backs just the clipped corners, so
+   native browser popups never show a white frame if transparency is flattened. */
+html, body { margin: 0; background: #314256; }
+#popup main { padding: 0; }
+#popup .popup-card { border: 0; border-radius: 12px; box-shadow: none; overflow: hidden; }
+.popup-last-fill { color: var(--muted); font-size: .8125rem; overflow-wrap: anywhere; }

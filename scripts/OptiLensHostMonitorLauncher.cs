@@ -70,6 +70,7 @@ internal sealed class OptiLensHostMonitor : Form
     private Label updateProgressSummary;
     private ProgressBar updateProgressBar;
     private string updatePendingNotes = "";
+    private bool updateNeedsRestart = true;
     private bool restartInProgress;
     private DateTime restartProgressStartedAt;
     private string restartProgressRunId = "";
@@ -480,6 +481,7 @@ internal sealed class OptiLensHostMonitor : Form
             var areas = Value(status, "changedAreas") as object[];
 
             updatePendingNotes = DescribePending(git);
+            updateNeedsRestart = Value(plan, "restartService") == null || Convert.ToBoolean(Value(plan, "restartService"));
             if (applying)
             {
                 updateStatus.Text = "Update in progress: " + (run == null ? "starting" : S(Value(run, "phase")) + " (" + S(Value(run, "percent")) + "%)");
@@ -507,7 +509,7 @@ internal sealed class OptiLensHostMonitor : Form
                 updateStatus.Text = testing ? "Up to date. Host is running " + S(Value(git, "currentBranch")) + " (not " + S(Value(git, "branch")) + ")" : "Updates: up to date";
                 updateStatus.ForeColor = Color.ForestGreen;
             }
-            applyUpdatesButton.Enabled = !updateInProgress && !applying && available && !localChanges && Convert.ToBoolean(Value(plan, "restartService"));
+            applyUpdatesButton.Enabled = !updateInProgress && !applying && available && !localChanges;
         }
         catch (Exception error) { updateStatus.Text = "Update check failed: " + error.Message; updateStatus.ForeColor = Color.Firebrick; applyUpdatesButton.Enabled = false; }
     }
@@ -542,17 +544,23 @@ internal sealed class OptiLensHostMonitor : Form
 
     private async Task ApplyUpdates()
     {
-        var prompt = "Apply the pushed OptiLens Local update and restart the service?" + (updatePendingNotes.Length > 0 ? Environment.NewLine + Environment.NewLine + updatePendingNotes : "");
+        var prompt = (updateNeedsRestart ? "Apply after running work finishes, then restart OptiLens Local?" : "Apply the browser update without restarting OptiLens Local?") + (updatePendingNotes.Length > 0 ? Environment.NewLine + Environment.NewLine + updatePendingNotes : "");
         if (MessageBox.Show(prompt, "Confirm update", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
         updateInProgress = true;
         applyUpdatesButton.Enabled = false;
         ShowUpdateProgress();
-        var requestedAt = DateTime.UtcNow.AddSeconds(-5);
+        var requestedAt = DateTime.UtcNow;
         try
         {
             var result = Map(json.DeserializeObject(await Api("/api/monitor/updates/apply", "POST")));
             updateStatus.Text = S(Value(result, "message")); updateStatus.ForeColor = Color.DarkGoldenrod;
-            AppendUpdateProgress("Update accepted. The monitor follows each runner step and reconnects after the service restart.");
+            DateTime acceptedAt;
+            if (DateTime.TryParse(S(Value(result, "applyingSince")), null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out acceptedAt)) requestedAt = acceptedAt;
+            if (!Convert.ToBoolean(Value(result, "applying"))) {
+                FinishUpdateProgress(true, S(Value(result, "message")));
+                return;
+            }
+            AppendUpdateProgress(updateNeedsRestart ? "Update accepted. OptiLens will wait for running work before restarting." : "Browser update accepted. OptiLens will stay online.");
             // The runner writes its own durable state (data/update-state.json), so the verdict is the
             // runner's, not a guess from whether files still differ. Wait for it; a restart and a
             // dependency install can take minutes.
@@ -585,11 +593,11 @@ internal sealed class OptiLensHostMonitor : Form
     {
         try
         {
-            var status = Map(json.DeserializeObject(await Api("/api/monitor/updates")));
+            var status = Map(json.DeserializeObject(await Api("/api/monitor/updates?progress=1")));
             var run = Map(Value(status, "updateRun"));
             if (run == null) return "";
             DateTime updated;
-            if (!DateTime.TryParse(S(Value(run, "updatedAt")), null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out updated) || updated < requestedAt) return "";
+            if (!DateTime.TryParse(S(Value(run, "startedAt")), null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out updated) || updated < requestedAt) return "";
             var state = S(Value(run, "status"));
             var percent = 0; int.TryParse(S(Value(run, "percent")), out percent);
             if (ProgressUiAlive()) updateProgressBar.Value = Math.Max(0, Math.Min(100, percent));
@@ -599,6 +607,7 @@ internal sealed class OptiLensHostMonitor : Form
                 return "";
             }
             if (state == "completed") { FinishUpdateProgress(true, S(Value(run, "message"))); return "completed"; }
+            if (state == "deferred") { FinishUpdateProgress(false, S(Value(run, "message"))); return "deferred"; }
             if (state == "failed") { FinishUpdateProgress(false, S(Value(run, "error")).Length > 0 ? S(Value(run, "error")) : S(Value(run, "message"))); return "failed"; }
             return "";
         }
