@@ -114,3 +114,9 @@ Migration 059 adds the QBO module's local customer registry and company-scoped c
 - Automation QuickBooks header owns Compare and the CSV scope/download controls; review action delegation is scoped to the enclosing sync card so header controls retain their behavior. Sync-detail events refresh exact duplicate-error suppression while distinct review failures remain visible.
 
 - Automation uses a viewport-height flex workspace: QuickBooks Sync removes its outer card border/gutters and lets the invoice area fill remaining space; other tabs retain their own scrolling. Header buttons, CSV link and scope selector share a 34px height, with a page-local 4px control radius.
+
+## Change in Inventory
+
+- Automation → Change in Inventory is an administrator-only calculation and history workspace. It subtracts the prior reviewed close from the current reviewed close in exact BBD cents, using lenses, miscellaneous, and separately valued frames only. A positive change debits Inventory and credits the cost-of-sales offset; a negative change reverses the sides. Zero produces no proposed journal.
+- The operator supplies the source report reference and approved values; monthly revisions are append-only in the private application database. The previous saved close is optional input, not a substitute for a valuation report. The dashboard counts only the latest saved revision for each month.
+- Migration 061 belongs to Automation, not the QuickBooks module. There is no journal creation, QuickBooks sync, automated stock valuation, or legacy backfill in this milestone. Configure and authorize those separately; never include production valuations or account identifiers in repository fixtures.

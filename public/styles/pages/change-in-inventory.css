@@ -1,0 +1,9 @@
+.inventory-change > h3 { margin-top: 0; }
+.inventory-change-inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8rem; margin-block: .8rem; }
+.inventory-change-inputs fieldset { min-width: 0; border: 1px solid currentColor; border-radius: .55rem; padding: .7rem; }
+.inventory-change-inputs label { display: grid; gap: .3rem; margin-bottom: .45rem; }
+.inventory-change-inputs input { min-width: 0; padding: .45rem; }
+.inventory-change-actions { display: flex; flex-wrap: wrap; gap: .55rem; }
+.inventory-change [data-inventory-preview], .inventory-change [data-inventory-revisions] { margin-block: 1rem; }
+.inventory-change .qbo-table-wrap { overflow-x: auto; }
+@media (max-width: 620px) { .inventory-change-inputs { grid-template-columns: minmax(0, 1fr); } }

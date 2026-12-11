@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/styles/pages/automation.css?v=automation-tabs-20261118">
   <link rel="stylesheet" href="/styles/pages/qbo-invoices.css?v=invoice-wrap-20261209">
   <link rel="stylesheet" href="/styles/system.css">
+  <link rel="stylesheet" href="/styles/pages/change-in-inventory.css">
   <link rel="stylesheet" href="/styles/pages/qbo-payments.css?v=payments-strip-20261209">
 </head>
 <body class="module-body automation-page">
@@ -28,6 +29,7 @@
       <div class="automation-tab-bar">
         <nav class="workflow-tabs" aria-label="Automation tabs">
           <button class="active" type="button" data-tab="scheduled" aria-controls="scheduled" aria-current="true">Quickbooks Sync</button>
+          <button type="button" data-tab="change-in-inventory" aria-controls="change-in-inventory">Change in Inventory</button>
           <button type="button" data-tab="payments" aria-controls="payments">Payments</button>
           <button type="button" data-tab="file-generation" aria-controls="file-generation">File Generation</button>
           <button type="button" data-tab="llm" aria-controls="llm">Local LLM</button>
@@ -46,6 +48,43 @@
           </div>
         </div>
       </div>
+
+      <section class="workflow-panel" id="change-in-inventory" hidden>
+        <article class="scheduled-task-card inventory-change" aria-labelledby="inventoryChangeTitle">
+          <h3 id="inventoryChangeTitle">Change in Inventory</h3>
+          <p>Compare the reviewed stock valuation for a month with the prior month. Amounts are in BBD. Saving records a calculation in OptiLens Local only; it does not post to QuickBooks.</p>
+          <form id="inventoryChangeForm">
+            <div class="inventory-change-inputs">
+              <label>Reporting month <input name="month" type="month" required></label>
+              <label>Valuation report reference <input name="source" maxlength="180" required placeholder="Report name and valuation date"></label>
+            </div>
+            <div class="inventory-change-inputs">
+              <fieldset><legend>Prior month close</legend>
+                <label>Lenses <input name="previous-lenses" inputmode="decimal" required pattern="[0-9]{1,9}([.][0-9]{1,2})?"></label>
+                <label>Miscellaneous <input name="previous-misc" inputmode="decimal" required pattern="[0-9]{1,9}([.][0-9]{1,2})?"></label>
+                <label>Frames, if separate <input name="previous-frames" inputmode="decimal" pattern="[0-9]{1,9}([.][0-9]{1,2})?"></label>
+              </fieldset>
+              <fieldset><legend>Current month close</legend>
+                <label>Lenses <input name="current-lenses" inputmode="decimal" required pattern="[0-9]{1,9}([.][0-9]{1,2})?"></label>
+                <label>Miscellaneous <input name="current-misc" inputmode="decimal" required pattern="[0-9]{1,9}([.][0-9]{1,2})?"></label>
+                <label>Frames, if separate <input name="current-frames" inputmode="decimal" pattern="[0-9]{1,9}([.][0-9]{1,2})?"></label>
+              </fieldset>
+            </div>
+            <p>Leave frames blank if already included in miscellaneous. Use the same valuation basis in both months.</p>
+            <div class="inventory-change-actions">
+              <button class="button" type="button" data-inventory-prior>Use saved prior close</button>
+              <button class="button" type="submit">Preview adjustment</button>
+              <button class="button" type="button" data-inventory-save disabled>Save calculation</button>
+            </div>
+          </form>
+          <p data-inventory-status role="status" aria-live="polite"></p>
+          <section data-inventory-preview hidden aria-label="Journal preview"></section>
+          <h4>Monthly history</h4>
+          <p data-inventory-stats></p>
+          <div class="qbo-table-wrap" data-inventory-history tabindex="0" role="region" aria-label="Saved monthly calculations"></div>
+          <section data-inventory-revisions hidden aria-label="Saved revisions"></section>
+        </article>
+      </section>
 
       <section class="workflow-panel" id="payments" hidden>
         <article class="scheduled-task-card" aria-labelledby="qboPaymentTitle">
@@ -204,5 +243,6 @@
   <script src="/qbo-invoices.js?v=invoice-toolbar-20261209"></script>
   <script src="/qbo-payments.js?v=payments-strip-20261209"></script>
   <script src="/automation.js?v=payments-strip-20261209"></script>
+  <script src="/change-in-inventory.js"></script>
 </body>
 </html>
