@@ -1397,7 +1397,10 @@
     button.disabled = true;
     try {
       await showOrder(await persistReview());
-      showNotice(state.lensResolved ? "Draft saved. Submit it to Innovations when ready." : "Draft saved. Complete the lens selection to submit it.");
+      const mountingHint = $("#frameMountingHint");
+      showNotice(!mountingHint.hidden ? "Draft saved. Check the mounting note before submitting."
+        : state.lensResolved ? "Draft saved. Submit it to Innovations when ready."
+          : "Draft saved. Complete the lens selection to submit it.");
     } catch (error) {
       showNotice(error.message, true);
     } finally {

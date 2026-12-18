@@ -201,15 +201,15 @@
               </select>
             </label>
             <label data-field-wrap="frame.mounting">Mounting
-              <select data-path="frame.mounting">
+              <select data-path="frame.mounting" aria-describedby="frameMountingHint">
                 <option value="plastic">Plastic</option>
                 <option value="metal">Metal</option>
                 <option value="grooved">Grooved</option>
                 <option value="drill-rimless">Drill rimless</option>
                 <option value="legacy-rimless" disabled>Older draft: verify mounting</option>
               </select>
-              <small id="frameMountingHint" class="field-help" hidden></small>
             </label>
+            <small id="frameMountingHint" class="field-help" hidden></small>
             <label data-field-wrap="frame.model">Model<input data-path="frame.model" autocomplete="off" placeholder="Unknown"></label>
             <label data-field-wrap="frame.color">Colour<input data-path="frame.color" autocomplete="off" placeholder="Not detected"></label>
           </div>
