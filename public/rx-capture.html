@@ -202,10 +202,13 @@
             </label>
             <label data-field-wrap="frame.mounting">Mounting
               <select data-path="frame.mounting">
-                <option value="1">Metal</option>
-                <option value="2">Plastic</option>
-                <option value="3">Rimless / grooved</option>
+                <option value="plastic">Plastic</option>
+                <option value="metal">Metal</option>
+                <option value="grooved">Grooved</option>
+                <option value="drill-rimless">Drill rimless</option>
+                <option value="legacy-rimless" disabled>Older draft: verify mounting</option>
               </select>
+              <small id="frameMountingHint" class="field-help" hidden></small>
             </label>
             <label data-field-wrap="frame.model">Model<input data-path="frame.model" autocomplete="off" placeholder="Unknown"></label>
             <label data-field-wrap="frame.color">Colour<input data-path="frame.color" autocomplete="off" placeholder="Not detected"></label>
@@ -264,6 +267,7 @@
           <input type="hidden" data-path="lensRequest.style">
           <input type="hidden" data-path="lensRequest.option">
           <input type="hidden" data-path="lensRequest.catalogAlias">
+          <input type="hidden" data-path="lensRequest.source">
           <input type="hidden" data-path="lensRequest.design">
           <div class="field-grid three lens-choices">
             <label for="lensMaterial">1 · Material / index<input id="lensMaterial" autocomplete="off" placeholder="Type or choose…" data-lens="material"></label>

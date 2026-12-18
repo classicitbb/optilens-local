@@ -814,7 +814,7 @@
     order.frame ||= {};
     order.frame.status ||= "TO_BE_TRACED";
     // Undetected mounting and model start from the usual job: a plastic frame, model unknown.
-    order.frame.mounting ||= "2";
+    order.frame.mounting ||= "plastic";
     order.frame.model ||= "Unknown";
     if (order.frame.supplied == null) order.frame.supplied = order.frame.status !== "UNCUT";
     document.querySelectorAll("[data-path]").forEach((input) => {
@@ -873,6 +873,7 @@
     const [catalogPayload, coatingPayload] = await Promise.all([api("/api/rx-capture/catalog"), api("/api/rx-capture/coatings")]);
     state.catalog = (catalogPayload.items || []).filter((item) => String(item.materialGroupCode || "1") === "1");
     state.coatings = coatingPayload.items || [];
+    state.drillRimlessReady = catalogPayload.drillRimlessReady === true;
     state.lensUniverse = Object.fromEntries(LENS_KEYS.map((key) => [key, new Set(state.catalog.map((item) => lensValue(item, key)).filter(Boolean))]));
   }
 
@@ -898,7 +899,10 @@
         }
       } catch { /* the employee chooses from the lists instead */ }
     }
-    state.lensSource = isOwnLensDesign(values.design || "") ? "own" : "lab";
+    state.lensSource = request.source || (isOwnLensDesign(values.design || "") ? "own" : "lab");
+    if (values.design && isOwnLensDesign(values.design) !== (state.lensSource === "own")) {
+      values = { ...values, design: "", option: "" };
+    }
     for (const key of LENS_KEYS) {
       setLensValue(key, values[key]);
       lensInput(key).classList.toggle("guessed", guessed && Boolean(values[key]));
@@ -1031,6 +1035,7 @@
     setHiddenPath("lensRequest.style", design?.style || "");
     setHiddenPath("lensRequest.option", choices.option);
     setHiddenPath("lensRequest.catalogAlias", state.lensResolved?.alias || "");
+    setHiddenPath("lensRequest.source", state.lensSource);
     $("#ownLensButton").setAttribute("aria-pressed", String(state.lensSource === "own"));
     $("#labLensButton").setAttribute("aria-pressed", String(state.lensSource !== "own"));
     $("#labLensButton").disabled = !state.canEdit;
@@ -1298,6 +1303,14 @@
     const blockers = [];
     if (!state.lensResolved) blockers.push("choose a lens material, design and colour option that exist together");
     if (errors.length) blockers.push(`fix the ${errors.length === 1 ? "value" : `${errors.length} values`} marked in red`);
+    const mounting = fieldForPath("frame.mounting").value;
+    const edged = fieldForPath("frame.status").value !== "UNCUT";
+    const mountingHint = $("#frameMountingHint");
+    const mountingBlocker = !edged ? "" : mounting === "legacy-rimless" ? "choose Grooved or Drill rimless for this older draft"
+      : mounting === "drill-rimless" && !state.drillRimlessReady ? "verify the Innovations drill-rimless code before sending" : "";
+    mountingHint.hidden = !mountingBlocker;
+    mountingHint.textContent = mountingBlocker ? "You can save this draft, but to submit, " + mountingBlocker + "." : "";
+    if (mountingBlocker) blockers.push(mountingBlocker);
     $("#submitOrderButton").disabled = blockers.length > 0;
     $("#approvalMessage").textContent = !state.canRelease
       ? "Save the draft. Submitting to Innovations needs release access."
