@@ -97,7 +97,7 @@ test("an edged capture with no detected frame model sends the follow-up placehol
   const result = buildRxCaptureOrder(captured, { ...resolution(), frameMode: "edged", frameMounting: "2" }, { generator: generator(), reserveIdentifiers: false });
   assert.equal(result.order.frame.model, "FRAME TO FOLLOW");
   assert.equal(result.order.frame.color, "1");
-  assert.equal(result.order.frame.mounting, "2");
+  assert.equal(result.order.frame.mounting, "1");
 });
 
 test("an edged capture with blank measurements sends the default box and plastic mounting", () => {
@@ -107,7 +107,7 @@ test("an edged capture with blank measurements sends the default box and plastic
   assert.equal(result.order.frame.a, "55.0");
   assert.equal(result.order.frame.b, "45.0");
   assert.equal(result.order.frame.dbl, "18.0");
-  assert.equal(result.order.frame.mounting, "2");
+  assert.equal(result.order.frame.mounting, "1");
 });
 
 test("distance PDs are sent over the binocular note, which only fills a blank eye", () => {
@@ -146,4 +146,41 @@ test("plano and abbreviated negative cylinder generate numeric RX powers", () =>
   const result = buildRxCaptureOrder(captured, resolution(), { generator: generator(), reserveIdentifiers: false });
   assert.equal(Number(result.order.prescription.od.sphere), 0);
   assert.equal(result.order.prescription.od.cylinder, "-0.75");
+});
+
+test("serializes the corrected mounting for new choices and preserves legacy draft intent", () => {
+  const gen = generator();
+  gen.renderRxText = require("../lib/rx-generator").renderRxText;
+  for (const [choice, code] of [["plastic", "1"], ["metal", "2"], ["grooved", "3"], ["1", "2"], ["2", "1"]]) {
+    const result = buildRxCaptureOrder(normalizedOrder(), { ...resolution(), frameMode: "edged", frameMounting: choice }, { generator: gen, reserveIdentifiers: false });
+    assert.match(result.order.content, new RegExp("frame_mounting:" + code + "(?:\\r?\\n|$)"));
+  }
+  assert.throws(() => buildRxCaptureOrder(normalizedOrder(), { ...resolution(), frameMode: "edged", frameMounting: "3" }, { generator: gen, reserveIdentifiers: false }), /Choose Grooved or Drill rimless/);
+});
+
+test("keeps drill rimless distinct and refuses to send it as groove or any unverified code", () => {
+  const gen = generator();
+  const captured = normalizedOrder();
+  const options = { ...resolution(), frameMode: "edged", frameMounting: "drill-rimless" };
+  assert.equal(require("../lib/rx-capture/normalized-order").normalizeOpticalOrder({frame:{mounting:"drill-rimless"}}).frame.mounting, "drill-rimless");
+  for (const configured of [undefined, "3", "00", "999", "6\nframe_edge:UNCUT"]) {
+    const configuredGen = { ...gen, loadConfig: () => ({ ...gen.loadConfig(), rxCapture: { verifiedDrillRimlessMountingCode: configured } }) };
+    assert.throws(() => buildRxCaptureOrder(captured, options, { generator: configuredGen, reserveIdentifiers: false }), /verified Innovations drill-rimless code/);
+  }
+  // Synthetic approved code only; the installed Innovations code is a release gate.
+  const verifiedGen = { ...gen, loadConfig: () => ({ ...gen.loadConfig(), rxCapture: { verifiedDrillRimlessMountingCode: "17" } }) };
+  assert.equal(buildRxCaptureOrder(captured, options, { generator: verifiedGen, reserveIdentifiers: false }).order.frame.mounting, "17");
+});
+
+test("rejects contradictory lens source and alias without adding downstream routing tags", () => {
+  const captured = normalizedOrder();
+  const legacyFlatTop = { ...lens, styleDescription: "Flat Top 28", colorDescription: "Gray Custom" };
+  const own = { ...generator(), getCatalog: () => [legacyFlatTop] };
+  captured.lensRequest.source = "lab";
+  assert.throws(() => buildRxCaptureOrder(captured, resolution(), { generator: own, reserveIdentifiers: false }), /this alias is customer-supplied/);
+  const lab = buildRxCaptureOrder(captured, resolution(), { generator: generator(), reserveIdentifiers: false });
+  assert.doesNotMatch(lab.order.instructions, /customer lenses/i);
+  captured.lensRequest.source = "own";
+  assert.throws(() => buildRxCaptureOrder(captured, resolution(), { generator: generator(), reserveIdentifiers: false }), /this alias is a lab lens/);
+  assert.match(buildRxCaptureOrder(captured, resolution(), { generator: own, reserveIdentifiers: false }).order.instructions, /customer lenses/i);
 });
