@@ -132,6 +132,10 @@ The authenticated read endpoint is:
 - One source invoice becomes one QBO `Invoice`.
 - Credit source rows become QBO `CreditMemo` records.
 - Customer and service-item matching is exact and exception-based.
+- One item rule is not exact: an Innovations `Credit Memo` with no QuickBooks item of its own
+  uses the `Rx Credit Orders - {group}` item for the same customer group. An exact
+  `Credit Memo Orders - {group}` item takes priority if one is added. Credits still wait for
+  a person to approve them.
 - VAT code IDs must be configured in the vault; no tax code is guessed.
 - Freight, discounts, payments, cancellations, and automatic credit application are not enabled.
 - The default discovery window is the last 90 days; manual date filters are supported by the API.
