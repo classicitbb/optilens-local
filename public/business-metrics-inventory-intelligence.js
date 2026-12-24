@@ -343,7 +343,7 @@
       'Nothing here orders, writes to Innovations or changes the lens table; approving a recommendation records an approved setting in this app.</p></div>' +
       '<div class="ii-scan">';
     if (scan) {
-      html += '<span>Queues reflect the scan completed <strong>' + esc(when(scan.completedAt || scan.startedAt)) + '</strong> (' + esc(ago(scan.completedAt || scan.startedAt)) + ')</span>' +
+      html += '<span>Queues reflect the full scan completed <strong>' + esc(when(scan.completedAt || scan.startedAt)) + '</strong> (' + esc(ago(scan.completedAt || scan.startedAt)) + ')</span>' +
         '<span>' + num(scan.itemsEvaluated) + ' items evaluated' + (scan.evidenceAsOf ? ' · source read ' + esc(when(scan.evidenceAsOf)) : '') + '</span>';
     } else if (!state.summaryError) {
       html += '<span><strong>No completed scan yet</strong></span>';
@@ -359,7 +359,7 @@
       banner.innerHTML = '<div class="ii-banner" data-tone="error" role="alert"><span class="grow"><strong>Inventory Intelligence is unavailable.</strong> ' + esc(state.summaryError) +
         ' No counts are shown because none can be trusted right now.</span><button type="button" class="ii-btn small" data-action="refresh">Retry</button></div>';
     } else if (s && s.message) {
-      var tone = s.dataStatus === "scanning" || s.dataStatus === "never_scanned" ? "info" : (s.dataStatus === "stale" ? "warn" : "error");
+      var tone = s.dataStatus === "scanning" || s.dataStatus === "never_scanned" ? "info" : (s.dataStatus === "stale" || s.dataStatus === "partial" ? "warn" : "error");
       var caveats = (s.sourceCaveats || []).map(function (c) { return "<li>" + esc(c) + "</li>"; }).join("");
       banner.innerHTML = '<div class="ii-banner" data-tone="' + tone + '"><span class="grow">' + esc(s.message) + '</span>' +
         (caveats ? '<details><summary>About this data</summary><ul>' + caveats + '</ul></details>' : '') + '</div>';
@@ -710,7 +710,7 @@
     var left =
       '<section class="ii-pane" aria-labelledby="iiEvTitle"><div><span class="ii-tag">Read-only evidence</span><h4 id="iiEvTitle">Metrics and evidence</h4></div>' +
       '<div class="ii-stats">' +
-        stat("On hand", '<span class="' + (ev.onHand < 0 ? "ii-neg" : "") + '">' + num(ev.onHand) + '</span>', "units") +
+        stat("On hand", '<span class="' + (ev.onHand < 0 ? "ii-neg" : "") + '">' + num(ev.onHand) + '</span>', ev.stock ? "right " + num(ev.stock.right) + ", left " + num(ev.stock.left) + ", pairs " + num(ev.stock.pairs) : "single lenses") +
         stat("Open PO coverage", num(ev.openPoQuantity), "units on order") +
         stat("30-day usage", num(ev.usage30), num(ev.dailyUsage30, 2) + " /day") +
         stat("90-day usage", num(ev.usage90), num(ev.dailyUsage90, 2) + " /day") +
@@ -946,7 +946,8 @@
     var html = renderPoLookup() + '<div class="ii-disclaimer">' + esc(d.disclaimer) + '</div>' +
       '<p class="ii-small-print">Built ' + esc(when(d.generatedAt)) + ' from ' + num(d.approvedSettingsCount) + ' approved setting(s); stock read ' + esc(when(d.evidenceAsOf)) +
       '. Pending recommendations are never used.' + (d.evidenceTruncated ? ' <strong>The stock read was truncated; some items may be missing.</strong>' : '') + '</p>' +
-      '<p><strong>' + num(d.totalLines) + '</strong> line(s), <strong>' + num(d.totalUnits) + '</strong> units, estimated <strong>' + money(d.grandTotalCost) + '</strong></p>';
+      '<p><strong>' + num(d.totalLines) + '</strong> line(s), <strong>' + num(d.totalUnits) + '</strong> units, indicative cost <strong>' + money(d.grandTotalCost) + '</strong></p>' +
+      (d.linesMissingCost ? '<p class="ii-small-print"><strong>' + num(d.linesMissingCost) + ' line(s) have no cost in Innovations</strong>, so this total is too low.</p>' : '');
     if (!d.suppliers.length) {
       html += '<div class="ii-state"><strong>No ordering is indicated under the approved settings.</strong><span>Items appear here only once a recommendation has been approved and stock falls below its approved order point.</span></div>';
     }
@@ -960,13 +961,13 @@
           return '<tr><td><div class="ii-item-name">' + esc(l.itemLabel) + '</div><div class="ii-sub">' + (l.sku ? 'SKU ' + esc(l.sku) : esc(l.itemId)) + '</div></td>' +
             '<td class="num">' + num(l.currentOnHand) + '</td><td class="num">' + num(l.currentOpenPo) + '</td><td class="num">' + num(l.approvedOrderPoint) + '</td><td class="num">' + num(l.approvedReorderQty) + '</td>' +
             '<td class="num">' + num(l.minOrderQty) + ' / ' + num(l.packMultiple) + '</td><td class="num"><span class="ii-qty">' + num(l.quantity) + '</span></td>' +
-            '<td class="num">' + money(l.unitCost) + '</td><td class="num">' + money(l.extendedCost) + '</td>' +
+            '<td class="num">' + (l.costMissing ? 'No cost' : money(l.unitCost)) + '</td><td class="num">' + (l.costMissing ? '-' : money(l.extendedCost)) + '</td>' +
             '<td class="ii-sub">Settings v' + num(lin.version) + '<br>approved by ' + esc(lin.approvedBy) + ' ' + esc(when(lin.approvedAt)) +
               '<br><button type="button" class="ii-link" data-action="open" data-id="' + esc(lin.approvedRecommendationId) + '">Recommendation</button></td></tr>';
         }).join("") + '</tbody></table></div></section>';
     });
     if (d.notEvaluated && d.notEvaluated.length) {
-      html += '<section class="ii-pane"><h4>Approved items not evaluated (' + num(d.notEvaluated.length) + ')</h4><ul class="ii-signals">' +
+      html += '<section class="ii-pane"><h4>Approved items held or not evaluated (' + num(d.notEvaluated.length) + ')</h4><ul class="ii-signals">' +
         d.notEvaluated.map(function (n) { return '<li><span><strong>' + esc(n.itemLabel) + '</strong> - ' + esc(n.reason) + '</span></li>'; }).join("") + '</ul></section>';
     }
     host.innerHTML = html;

@@ -35,8 +35,17 @@ The Draft PO preview also offers read-only review of existing Innovations purcha
   or stock is far above the cover ratio. **Write-Off Review** is a review task, not a write-off.
 - **No demand evidence, no order.** An item with no usage in 90 days and no approved setting is
   never suggested for ordering.
-- **Low confidence gates ordering.** Negative stock, a stale count or a missing/conflicting
-  supplier produces a shelf-check, supplier-mapping or item-data task instead of an approvable order.
+- **Untrusted data gates ordering.** Negative stock, a missing/conflicting supplier, a LOW score, or a
+  recent shelf count that materially disagrees with the uncorrected source balance produces a
+  shelf-check, supplier-mapping or item-data task instead of an approvable order. The draft PO applies
+  the same gate and lists the item as held. A stale count lowers the score but does not gate by itself.
+- **Material count variance** is more than 2 units and more than 10% of the larger figure. It clears when
+  the source balance moves nearer the count, or a new count agrees.
+- **Bulk approval** skips any item with a warning, such as one eye below zero behind a positive total.
+- **Queue freshness** comes from full scans only. A one-item recalculation never makes the queues look
+  current; interrupted, row-limited and partly failed scans are shown as such.
+- **Reviewed stock problems return.** A shelf check or data review marked reviewed is raised again after
+  30 days if the problem is still there. A reviewed write-off stays closed.
 - Thresholds come from `core.app_settings` (`inventory_*`). Their effective values are hashed into
   a policy version stored on every recommendation.
 
@@ -86,6 +95,11 @@ a couple of seconds later by the web app, or by `npm run inventory:scan -- --dra
 
 - Usage comes from RxArchive job history. Only about 63% of jobs carry a lens reference, so usage
   undercounts by roughly a third, unevenly. The cockpit prints this caveat.
+- Stock lenses sold on invoices (fulfilment orders) are not counted as usage. Demand for items sold
+  mainly as stock is understated.
+- "Supplier" is `LensItem.Manufacturer`, not the PO vendor.
+- Value figures multiply single lenses by `LensItem.Cost` as stored. The owner confirmed that cost as USD
+  per pair for clearance; whether the other valuations should change is an open owner decision.
 - Open PO quantity is the item-level `LensItem.OnOrder_*` balance. Individual PO lines are not
   walked for receipt or cancellation, and the confidence signal says so.
 - "Last counted" is known only for counts recorded in this app. Counts made in Innovations stock

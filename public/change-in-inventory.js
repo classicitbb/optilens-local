@@ -42,11 +42,25 @@
     }
     return t;
   }
+  function priorMonth(value) {
+    const [year, month] = value.split("-").map(Number);
+    return new Date(Date.UTC(year, month - 2, 1)).toISOString().slice(0, 7);
+  }
+  function openingWarning(result) {
+    const saved = months.find(r => r.month === priorMonth(result.month));
+    if (!saved || saved.closing === result.opening) return null;
+    const node = el("p", "Check the prior close: it differs from the saved " + saved.month + " close of " + money(saved.closing) + " BBD by " + money(result.opening - saved.closing) + " BBD.");
+    node.setAttribute("role", "alert");
+    return node;
+  }
   function renderPreview(result) {
     preview.replaceChildren(el("h4", "Journal preview"),
       el("p", "Prior close: " + money(result.opening) + " · Current close: " + money(result.closing) + " · Change: " + money(result.change) + " BBD"),
       result.journal.length ? table(["Account", "Debit (BBD)", "Credit (BBD)"], result.journal.map(line => [line.account, line.debit ? money(line.debit) : "—", line.credit ? money(line.credit) : "—"]))
-        : el("p", "The valuation is unchanged. No journal would be needed."));
+        : el("p", "The valuation is unchanged. No journal would be needed."),
+      el("p", "This is the whole change in valuation, including any difference that receipts, usage, counts and cost changes do not explain. It has not been reconciled to stock movements. Investigate and get accounting approval before posting it."));
+    const warning = openingWarning(result);
+    if (warning) preview.prepend(warning);
     preview.hidden = false;
   }
   function invalidate() {
@@ -95,8 +109,7 @@
     if (busy || !/^20\d\d-(0[1-9]|1[0-2])$/.test(form.elements.month.value)) {
       status.textContent = "Choose the reporting month first."; return;
     }
-    const [year, month] = form.elements.month.value.split("-").map(Number);
-    const prior = new Date(Date.UTC(year, month - 2, 1)).toISOString().slice(0, 7);
+    const prior = priorMonth(form.elements.month.value);
     const saved = months.find(r => r.month === prior);
     if (!saved) { status.textContent = "No saved calculation for " + prior + ". Enter the prior close from its valuation report."; return; }
     for (const key of keys) form.elements["previous-" + key].value = (saved.current[key] / 100).toFixed(2);
