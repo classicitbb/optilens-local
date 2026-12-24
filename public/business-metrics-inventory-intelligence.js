@@ -87,7 +87,7 @@
   }
   function money(value) {
     if (value == null || isNaN(Number(value))) return "-";
-    return "$" + Number(value).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return "BBD " + Number(value).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
   function when(iso) {
     if (!iso) return "-";
@@ -897,7 +897,7 @@
     return '<div id="iiPoDetail"><strong>PO ' + esc(o.poNumber) + ' · ' + esc(o.status || ('Code ' + o.statusCode)) + '</strong>' +
       '<p class="ii-small-print">' + esc(o.vendor || 'Unknown vendor') + ' · Created ' + esc(when(o.createdAt)) + ' · Committed in Innovations ' + esc(when(o.committedAt)) + ' · Closed ' + esc(when(o.closedAt)) + ' · Promised ' + esc(when(o.promisedAt)) + '</p>' +
       '<div class="ii-table-wrap" tabindex="0" role="region" aria-label="Lines on purchase order ' + esc(o.poNumber) + '"><table class="ii-table"><thead><tr><th scope="col">Line</th><th scope="col">Lens / item</th><th scope="col">Side</th><th scope="col">SKU</th><th class="num" scope="col">Ordered</th><th class="num" scope="col">Received</th><th class="num" scope="col">Outstanding</th><th class="num" scope="col">Unit cost</th></tr></thead><tbody>' +
-      d.lines.map(function (l) { return '<tr><td>' + num(l.lineNumber) + '</td><td>' + esc(l.lensName || l.lensAbbrev || ('Stock item ' + l.stockItemId)) + '</td><td>' + esc(l.lensSide || '-') + '</td><td>' + esc(l.sku || '-') + '</td><td class="num">' + num(l.orderedQuantity) + '</td><td class="num">' + num(l.receivedQuantity) + '</td><td class="num">' + num(Math.max(0, Number(l.orderedQuantity || 0) - Number(l.receivedQuantity || 0))) + '</td><td class="num">' + money(l.unitCost) + '</td></tr>'; }).join('') + '</tbody></table></div></div>';
+      d.lines.map(function (l) { return '<tr><td>' + num(l.lineNumber) + '</td><td>' + esc(l.lensName || l.lensAbbrev || ('Stock item ' + l.stockItemId)) + '</td><td>' + esc(l.lensSide || '-') + '</td><td>' + esc(l.sku || '-') + '</td><td class="num">' + num(l.orderedQuantity) + '</td><td class="num">' + num(l.receivedQuantity) + '</td><td class="num">' + num(Math.max(0, Number(l.orderedQuantity || 0) - Number(l.receivedQuantity || 0))) + '</td><td class="num">' + (l.unitCost == null ? '-' : Number(l.unitCost).toFixed(2) + ' (order currency)') + '</td></tr>'; }).join('') + '</tbody></table></div></div>';
   }
 
   function renderPoLookup() {
@@ -946,7 +946,7 @@
     var html = renderPoLookup() + '<div class="ii-disclaimer">' + esc(d.disclaimer) + '</div>' +
       '<p class="ii-small-print">Built ' + esc(when(d.generatedAt)) + ' from ' + num(d.approvedSettingsCount) + ' approved setting(s); stock read ' + esc(when(d.evidenceAsOf)) +
       '. Pending recommendations are never used.' + (d.evidenceTruncated ? ' <strong>The stock read was truncated; some items may be missing.</strong>' : '') + '</p>' +
-      '<p><strong>' + num(d.totalLines) + '</strong> line(s), <strong>' + num(d.totalUnits) + '</strong> units, indicative cost <strong>' + money(d.grandTotalCost) + '</strong></p>' +
+      '<p><strong>' + num(d.totalLines) + '</strong> line(s), <strong>' + num(d.totalUnits) + '</strong> units, estimated cost <strong>' + money(d.grandTotalCost) + '</strong></p>' +
       (d.linesMissingCost ? '<p class="ii-small-print"><strong>' + num(d.linesMissingCost) + ' line(s) have no cost in Innovations</strong>, so this total is too low.</p>' : '');
     if (!d.suppliers.length) {
       html += '<div class="ii-state"><strong>No ordering is indicated under the approved settings.</strong><span>Items appear here only once a recommendation has been approved and stock falls below its approved order point.</span></div>';

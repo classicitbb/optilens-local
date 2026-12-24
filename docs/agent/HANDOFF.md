@@ -6,7 +6,8 @@ Status: Complete in code. Host verification is recorded in the pull request.
 
 - Fixed: disagreeing shelf counts now gate ordering; the draft PO applies the same gate; queue freshness uses full scans only; interrupted, partial and row-limited scans are shown; full scans read up to 20,000 rows; reviewed stock problems return after 30 days; bulk approval skips warnings; stock turn is annualised; Change in Inventory warns that the change is unreconciled and flags a prior close that differs from the saved one.
 - No migration, source write, accounting posting, schedule or permission change.
-- Open owner decisions: the lens cost basis for valuations, whether clearance publication needs a reviewed write-off, and whether invoiced stock-lens sales count as usage. Month-end reconciliation needs immutable per-item snapshots; the current snapshot table can be overwritten.
+- Lens cost basis is settled: BBD per lens, equal to USD per pair at 2:1. Valuations were already right.
+- Open owner decisions: whether clearance publication needs a reviewed write-off, and whether invoiced stock-lens sales count as usage. Month-end reconciliation needs immutable per-item snapshots; the current snapshot table can be overwritten.
 
 ## Face sign-in and employee attendance
 
