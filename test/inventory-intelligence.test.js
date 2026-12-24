@@ -1314,3 +1314,19 @@ test("stock turn is scaled to a year", () => {
   const { summariseByKey } = require("../lib/metrics/inventory");
   assert.equal(summariseByKey([{ g: "a", onHand: 10, stockValue: 1, units: 40, speedClass: "fast" }], (i) => i.g, "g", 24)[0].turnRate, 2);
 });
+
+test("lenses that are only on order do not fill a full scan, but an approved one still reaches the draft PO", async () => {
+  const general = buildEvidenceQuery(null);
+  const where = (text) => text.slice(text.lastIndexOf("WHERE li.Flags"));
+  assert.ok(!where(general).includes("OnOrder_R"), "the general read is stocked or moved only");
+  assert.ok(where(buildEvidenceQuery([[1, 1, 1, 1, 1, 100]])).includes("OnOrder_R"), "a read by id still sees it");
+
+  setup();
+  const row = liveRow({ onHand: 0, onOrder: 4 });
+  let calls = 0;
+  fakeSource(() => { calls += 1; return calls === 1 ? [] : [row]; });
+  await store.withTransaction((tx) => writeApprovedSetting({ ...SETTING_BASE, itemId: itemIdOf(row), orderPoint: 20, reorderQuantity: 30, recommendationId: "ro", expectedVersion: null, tx }));
+  const draft = await generateDraftPoPreview({ actor: "ann" });
+  assert.equal(draft.totalLines, 1);
+  assert.equal(draft.lines[0].currentOpenPo, 4);
+});

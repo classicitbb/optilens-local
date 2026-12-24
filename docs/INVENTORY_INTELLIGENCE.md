@@ -100,6 +100,9 @@ a couple of seconds later by the web app, or by `npm run inventory:scan -- --dra
 - "Supplier" is `LensItem.Manufacturer`, not the PO vendor.
 - Value figures multiply single lenses by `LensItem.Cost` as stored. The owner confirmed that cost as USD
   per pair for clearance; whether the other valuations should change is an open owner decision.
+- A full scan reads lenses that are stocked or moved in 90 days. Lenses only on order are read by id.
+- The on-order balance was compared with outstanding PO lines on 2026-12-24 and mostly did not match.
+  Which figure should drive coverage is an open owner decision.
 - Open PO quantity is the item-level `LensItem.OnOrder_*` balance. Individual PO lines are not
   walked for receipt or cancellation, and the confidence signal says so.
 - "Last counted" is known only for counts recorded in this app. Counts made in Innovations stock
