@@ -33,12 +33,12 @@ function fakePool(handler) {
 const allCustomers = { scope: 'all_customers' };
 
 test('the all-customer operations are advertised and need an explicit all_customers scope', () => {
-  assert.deepEqual(ALL_CUSTOMER_OPERATIONS, ['innovations.all_orders', 'optilens.all_deliveries']);
+  assert.deepEqual(ALL_CUSTOMER_OPERATIONS, ['innovations.all_orders', 'optilens.all_deliveries', 'innovations.staff_invoice_by_number']);
   for (const operation of ALL_CUSTOMER_OPERATIONS) {
     assert.ok(OPERATIONS.includes(operation));
-    const request = normalizeRequest({ operation, target: allCustomers, arguments: { status_scope: 'active' } });
+    const request = normalizeRequest({ operation, target: allCustomers, arguments: operation === 'innovations.staff_invoice_by_number' ? { invoice_id: 123 } : { status_scope: 'active' } });
     assert.deepEqual(request.target, allCustomers);
-    assert.equal(request.args.status_scope, 'active');
+    assert.equal(operation === 'innovations.staff_invoice_by_number' ? request.args.invoice_id : request.args.status_scope, operation === 'innovations.staff_invoice_by_number' ? 123 : 'active');
     assert.throws(() => normalizeRequest({ operation, target: {} }), (e) => e.code === 'invalid_scope');
     // A customer mapping must never turn it into a customer read, or the reverse.
     assert.throws(() => normalizeRequest({ operation, target: { account_number: 'CV-42' } }), (e) => e.code === 'invalid_scope');

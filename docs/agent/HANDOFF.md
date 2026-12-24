@@ -600,3 +600,7 @@ Status: Complete — no active handoff.
 
 Status: source prepared; read-only and receiver preview required before enablement.
 See docs/lab-order-aging-worker.md for the guarded release and rollback switches.
+
+
+## Exact Innovations invoice-number lookup — 2026-12-24 local review
+New staff-only gateway operation innovations.staff_invoice_by_number is advertised to the authenticated cloud gateway and uses the existing read-only source connection. Query exact non-void invoice, authoritative billed identity (invoice.CustomerID) and complete unsuppressed item lines. No statements, WIP filter, posting or invoice creation. Explicit all_customers target and positive invoice ID required; direct localhost route denies it. Deploy only with paired cloud migration+Edge capability and separately authorized release. Synthetic tests only; no source data queried.
