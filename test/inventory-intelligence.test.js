@@ -1150,7 +1150,7 @@ test("after a scan the six cards show counts, priority and value-at-risk context
   assert.equal(card.ORDER_MORE.count, 1);
   assert.equal(card.ORDER_MORE.status, "ready");
   assert.ok(["CRITICAL", "HIGH"].includes(card.ORDER_MORE.priority));
-  assert.match(card.ORDER_MORE.unitCost === undefined ? card.ORDER_MORE.unitContext : card.ORDER_MORE.unitContext, /units short \(\$/);
+  assert.match(card.ORDER_MORE.unitCost === undefined ? card.ORDER_MORE.unitContext : card.ORDER_MORE.unitContext, /units short \(BBD /);
   assert.equal(card.ORDER_LESS.count, 0);
   assert.equal(card.ORDER_LESS.status, "no_work");
   assert.equal(card.WRITE_OFF_REVIEW.count, 2);

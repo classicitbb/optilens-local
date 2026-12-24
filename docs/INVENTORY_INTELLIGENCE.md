@@ -98,8 +98,10 @@ a couple of seconds later by the web app, or by `npm run inventory:scan -- --dra
 - Stock lenses sold on invoices (fulfilment orders) are not counted as usage. Demand for items sold
   mainly as stock is understated.
 - "Supplier" is `LensItem.Manufacturer`, not the PO vendor.
-- Value figures multiply single lenses by `LensItem.Cost` as stored. The owner confirmed that cost as USD
-  per pair for clearance; whether the other valuations should change is an open owner decision.
+- Value figures are BBD: single lenses times `LensItem.Cost`. That cost is BBD per lens, which is the same
+  number as the owner's USD per pair at the 2:1 rate, so clearance pricing and valuations agree. Checked
+  2026-12-24 against 18 months of PO lines. PO quantities on pair items count lenses, and Innovations
+  halves them into `OnHand_P` on receipt. PO unit costs are in the currency of the order.
 - A full scan reads lenses that are stocked or moved in 90 days. Lenses only on order are read by id.
 - The on-order balance was compared with outstanding PO lines on 2026-12-24 and mostly did not match.
   Which figure should drive coverage is an open owner decision.
