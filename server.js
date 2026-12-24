@@ -3135,6 +3135,11 @@ async function routeRequest(req, res) {
         throw error;
       }
       const body = await readJsonBody(req);
+      if (body.operation === "innovations.staff_invoice_by_number") {
+        const error = new Error("Invoice lookup requires the authenticated staff gateway.");
+        error.statusCode = 403;
+        throw error;
+      }
       const data = await dispatchLiveDataRequest({
         operation: body.operation,
         target: body.target,
