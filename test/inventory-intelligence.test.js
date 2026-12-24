@@ -1137,7 +1137,7 @@ test("before any scan the cards say 'unavailable', never 'no work'", async () =>
   assert.equal(summary.dataStatus, "never_scanned");
   assert.equal(summary.cards.length, 6);
   assert.ok(summary.cards.every((c) => c.status === "unavailable" && c.priority === "NONE"));
-  assert.match(summary.message, /No scan has completed/);
+  assert.match(summary.message, /No full scan has completed/);
 });
 
 test("after a scan the six cards show counts, priority and value-at-risk context, and distinguish no-work", async () => {
@@ -1202,4 +1202,115 @@ test("the migration creates every table the build task requires, with the guards
 
   const migrations = fs.readFileSync(path.join(ROOT, "lib", "migrations.js"), "utf8");
   assert.ok(migrations.indexOf("052-email-signatures.sql") < migrations.indexOf("053-inventory-intelligence.sql"));
+});
+
+/* ═════════════════════ 16. DECEMBER 2026 AUDIT REGRESSIONS ═════════════════════ */
+
+const BUSY = { onHand: 50, onHandRight: 25, onHandLeft: 25, onHandPairs: 0, usage30: 60, usage90: 180 };
+
+test("a count that disagrees with the system withholds ordering until the source is corrected", async () => {
+  setup();
+  let row = liveRow(BUSY);
+  fakeSource(() => [row]);
+  const id = itemIdOf(row);
+  await runInventoryScan({});
+  assert.equal((await recs.getLatestRecommendationForItem(id)).recommendationType, "ORDER_MORE");
+
+  await recordStockCount({ itemId: id, countedQuantity: 2, actor: "clerk" });
+  await processPendingRequests({});
+  const held = await recs.getLatestRecommendationForItem(id);
+  assert.equal(held.recommendationType, "DATA_REVIEW");
+  assert.equal(held.evidence.queueRule, "COUNT_DISAGREES_WITH_SOURCE");
+  assert.match(held.proposedSettings.rationale, /found 2 against 50/);
+
+  row = liveRow({ ...BUSY, onHand: 2, onHandRight: 1, onHandLeft: 1 });
+  await runInventoryScan({});
+  assert.equal((await recs.getLatestRecommendationForItem(id)).recommendationType, "ORDER_MORE", "a corrected balance releases it");
+});
+
+test("a small count variance does not withhold ordering", () => {
+  const conf = evaluateConfidence({ onHand: 50, supplierId: "S", usage30: 60, usage90: 180, stockFreshnessDays: 1, lastCount: { countedQuantity: 48, systemQuantity: 50 } });
+  assert.ok(!conf.signals.some((s) => s.code === "COUNT_DISCREPANCY"));
+});
+
+test("one-item recalculations never make the queues look scanned or fresh", async () => {
+  setup();
+  const row = liveRow(BUSY);
+  fakeSource([row]);
+  await runInventoryScan({ itemIds: [itemIdOf(row)], triggerType: "EVENT_SETTINGS" });
+  assert.equal((await getCockpitSummary()).dataStatus, "never_scanned");
+
+  const full = await runInventoryScan({});
+  const old = new Date(Date.now() - 72 * 3600000).toISOString();
+  Object.assign(store.mem.scans.get(full.scanRunId), { startedAt: old, completedAt: old });
+  await runInventoryScan({ itemIds: [itemIdOf(row)], triggerType: "EVENT_SETTINGS" });
+  const summary = await getCockpitSummary();
+  assert.equal(summary.dataStatus, "stale");
+  assert.equal(summary.dataScan.scanRunId, full.scanRunId);
+});
+
+test("row-limited and interrupted scans are reported, and a full scan asks for the largest page", async () => {
+  setup();
+  const statements = fakeSource([liveRow(BUSY), liveRow({ ...BUSY, it: 101 })]);
+  await runInventoryScan({ limit: 1 });
+  assert.equal((await getCockpitSummary()).dataStatus, "partial");
+  for (const s of store.mem.scans.values()) s.startedAt = new Date(Date.now() - 60000).toISOString();
+  const scan = await runInventoryScan({});
+  assert.equal(statements.at(-1).inputs.rowLimit, 20000);
+  assert.equal((await getCockpitSummary()).dataStatus, "ok");
+  Object.assign(store.mem.scans.get(scan.scanRunId), { startedAt: new Date(Date.now() - 1000).toISOString() });
+  store.mem.scans.set("dead", { ...store.mem.scans.get(scan.scanRunId), scanRunId: "dead", status: "RUNNING", completedAt: null, startedAt: new Date(Date.now() + 1000).toISOString() });
+  assert.equal((await getCockpitSummary()).dataStatus, "scanning");
+  store.mem.scans.get(scan.scanRunId).startedAt = new Date(Date.now() - 3 * 3600000).toISOString();
+  store.mem.scans.get("dead").startedAt = new Date(Date.now() - 2 * 3600000).toISOString();
+  const interrupted = [...store.mem.scans.values()].filter((s) => !["dead", scan.scanRunId].includes(s.scanRunId));
+  interrupted.forEach((s) => store.mem.scans.delete(s.scanRunId));
+  assert.match((await getCockpitSummary()).message, /interrupted/);
+});
+
+test("the draft PO holds items with untrusted stock and marks missing costs", async () => {
+  setup();
+  const negative = liveRow({ onHand: -5, usage30: 30, usage90: 90 });
+  const free = liveRow({ it: 101, onHand: 3, usage30: 30, usage90: 90, unitCost: 0 });
+  fakeSource([negative, free]);
+  for (const row of [negative, free]) {
+    await store.withTransaction((tx) => writeApprovedSetting({ ...SETTING_BASE, itemId: itemIdOf(row), orderPoint: 20, reorderQuantity: 30, recommendationId: `r${row.it}`, expectedVersion: null, tx }));
+  }
+  const draft = await generateDraftPoPreview({ actor: "ann" });
+  assert.deepEqual(draft.lines.map((l) => l.itemId), [itemIdOf(free)]);
+  assert.equal(draft.linesMissingCost, 1);
+  assert.match(draft.notEvaluated.find((n) => n.itemId === itemIdOf(negative)).reason, /Held, not ordered: Negative/);
+});
+
+test("a reviewed stock problem returns after the suppression period; a reviewed write-off does not", async () => {
+  setup();
+  fakeSource([liveRow({ onHand: -5, usage30: 30, usage90: 90 }), liveRow({ it: 101, onHand: 40 })]);
+  await runInventoryScan({});
+  for (const r of store.mem.recommendations.values()) await recs.completeReview({ recommendationId: r.recommendationId, reason: "seen", actor: "ann" });
+  assert.equal((await runInventoryScan({})).summary.actions.SUPPRESSED, 2);
+  const old = new Date(Date.now() - 31 * 86400000).toISOString();
+  for (const r of store.mem.recommendations.values()) r.decisionAt = old;
+  await runInventoryScan({});
+  const active = (await recs.listRecommendations({})).items;
+  assert.deepEqual(active.map((r) => r.recommendationType), ["SHELF_CHECK"]);
+});
+
+test("a negative eye behind a positive total is shown and kept out of bulk approval", async () => {
+  setup();
+  fakeSource([liveRow({ ...BUSY, onHand: 7, onHandRight: 10, onHandLeft: -3 })]);
+  await runInventoryScan({});
+  const rec = (await recs.listRecommendations({})).items[0];
+  assert.deepEqual(rec.evidence.stock, { right: 10, left: -3, pairs: 0 });
+  const result = await recs.approveAllEligible({ queue: "ORDER_MORE", actor: "ann" });
+  assert.equal(result.approvedCount, 0);
+  assert.equal(result.skippedCount, 1);
+});
+
+test("unverified PO completeness is stored as unknown, never as complete", () => {
+  assert.equal(evaluateConfidence({ onHand: 5, openPoQuantity: 10, usage30: 9, usage90: 27, supplierId: "S", poComplete: null }).poCompletenessFlag, null);
+});
+
+test("stock turn is scaled to a year", () => {
+  const { summariseByKey } = require("../lib/metrics/inventory");
+  assert.equal(summariseByKey([{ g: "a", onHand: 10, stockValue: 1, units: 40, speedClass: "fast" }], (i) => i.g, "g", 24)[0].turnRate, 2);
 });
