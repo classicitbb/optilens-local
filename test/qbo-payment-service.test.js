@@ -25,9 +25,22 @@ test('read service uses only source projections, company read, mappings and QBO 
   const result = await service.review({ from: '2026-11-19', to: '2026-11-19' });
   assert.equal(result.rows[0].status, 'ready'); assert.equal(result.readOnly, true);
   assert.ok(statements.some((q) => q.includes('FROM CompanyInfo')));
-  assert.ok(statements.some((q) => q.includes("DocNumber = '1001'")));
+  assert.ok(statements.some((q) => q.includes("DocNumber IN ('1001')")));
   assert.ok(statements.every((q) => !/\b(?:UPDATE|DELETE|INSERT|MERGE)\b/i.test(q)));
   assert.ok(!statements[0].includes('CardExpiry')); assert.ok(!statements[0].includes('p.AccountNumber'));
+});
+test('invoice lookups are grouped, and every invoice number is asked for once', async () => {
+  const links = Array.from({ length: 680 }, (_, index) => ({ paymentId: 42, invoiceNumber: 2000 + index, amount: '1.0000' }));
+  const sourceRow = { id: 42, date: '2026-11-19', account: 'TEST', customer: 'Synthetic', amount: '680.0000', discount: '0.0000', allowance: '0.0000', methodCode: 2 };
+  const sourcePool = { request: () => ({ input() { return this; }, async query() { return { recordsets: [[sourceRow], links] }; } }) };
+  const appPool = { request: () => ({ input() { return this; }, async query() { return { recordset: [] }; } }) };
+  const lookups = [];
+  const qbo = { environment: 'sandbox', realmId: 'company-test', async query(q) { if (q.includes('FROM Invoice')) lookups.push(q); return {}; } };
+  const service = createPaymentService({ getSourcePool: async () => sourcePool, getAppPool: async () => appPool, openQboReadConnection: async () => qbo });
+  const result = await service.review({ from: '2026-11-19', to: '2026-11-19' });
+  assert.equal(lookups.length, 7);
+  assert.equal(new Set(lookups.join().match(/'\d+'/g)).size, 680);
+  assert.equal(result.environment, 'sandbox');
 });
 test('payments route requires read permission and rejects all writes', async () => {
   let reads = 0, permission;
