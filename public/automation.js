@@ -289,6 +289,12 @@
       panel.hidden = panel.id !== button.dataset.tab;
     });
   }));
+  // Counter staff open Payments on its own; the other Automation tabs are not theirs to use.
+  if (location.pathname === "/modules/payments") {
+    document.title = "Payments - OptiLens Local";
+    document.querySelector(".automation-tab-bar").hidden = true;
+    document.querySelector('.workflow-tabs [data-tab="payments"]').click();
+  }
   const help = $(".automation-help");
   help.addEventListener("keydown", (event) => {
     if (event.key === "Escape") help.classList.add("tooltip-dismissed");

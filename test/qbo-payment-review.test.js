@@ -33,9 +33,21 @@ test('no customer mapping and conflicting mappings fail closed', () => {
   e.mappings = [{ source_account: 'TEST', qbo_customer_id: '9' }, { source_account: 'TEST', qbo_customer_id: '10' }];
   assert.equal(reviewPayment(source(), e).status, 'exception');
 });
-test('discounts, allowances and wire notes need review; no balancing amount is invented', () => {
-  const s = source(); s.amount = '99'; s.discount = '1';
-  assert.equal(reviewPayment(s, evidence()).status, 'needs_review');
+test('a discount clears the invoices in full, and must show on the deposit', () => {
+  const s = { ...source(), amount: '99', discount: '1' };
+  assert.equal(reviewPayment(s, evidence()).status, 'ready');
+  assert.equal(reviewPayment({ ...s, discount: '2' }, evidence()).status, 'exception');
+  assert.equal(reviewPayment({ ...s, amount: '101', discount: '-1' }, evidence()).status, 'exception');
+  const line = (Amount, account) => ({ Amount, DepositLineDetail: { AccountRef: { value: account } } });
+  const against = (extra, discountAccountId = '22') => { const e = { ...evidence(), payments: [payment()], deposits: [deposit()], discountAccountId }; e.deposits[0].Line.push(...extra); return reviewPayment(s, e).status; };
+  assert.equal(against([line(-1, '22')]), 'matched');
+  assert.equal(against([line(-1, '99')]), 'needs_review');
+  assert.equal(against([line(-2, '22')]), 'needs_review');
+  assert.equal(against([]), 'needs_review');
+  // A payment entered by hand for the cash amount must stop a second one being created.
+  assert.equal(reviewPayment(s, { ...evidence(), payments: [{ ...payment(), TotalAmt: 99, Line: [] }] }).status, 'exception');
+});
+test('allowances and wire notes need review; no balancing amount is invented', () => {
   assert.equal(reviewPayment({ ...source(), methodCode: 4, comments: 'wire transfer' }, evidence()).status, 'needs_review');
   assert.equal(reviewPayment({ ...source(), allowance: '2' }, evidence()).status, 'exception');
 });
@@ -82,4 +94,11 @@ test('two receipts cannot claim one historical payment and inputs are not mutate
   const result = buildReview(s, e);
   assert.equal(result.counts.exception, 2); assert.equal(result.postingEnabled, false);
   assert.equal(JSON.stringify({ s, e }), before);
+});
+test('a payment tagged to another receipt does not block a second receipt of the same amount that day', () => {
+  const tagged = { ...payment(), PrivateNote: marker('41'), Line: [{ Amount: 100, LinkedTxn: [{ TxnType: 'Invoice', TxnId: '77' }] }] };
+  const e = { ...evidence(), payments: [tagged] };
+  assert.equal(reviewPayment(source(), e).status, 'ready');
+  assert.equal(reviewPayment({ ...source(), amount: '95', discount: '5' }, { ...e, payments: [{ ...tagged, TotalAmt: 95 }] }).status, 'ready');
+  assert.equal(reviewPayment(source(), { ...e, payments: [{ ...tagged, PrivateNote: '' }] }).status, 'exception');
 });

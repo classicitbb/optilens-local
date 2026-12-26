@@ -42,3 +42,20 @@ test('route sanitizes connector failures without exposing private details', asyn
   const route = createPaymentRoutes({ loadReview: async () => { throw new Error('private connection details'); } });
   await assert.rejects(route({ req: { method: 'GET' }, res: {}, url: new URL('http://test/api/automation/qbo-payments/review'), requirePermission: async () => {}, handleApi: async (_, fn) => fn() }), (error) => error.statusCode === 503 && !error.message.includes('private connection details'));
 });
+
+test('recording and matching never grants posting, and unknown actions are refused before any work', async () => {
+  const id = '11111111-2222-3333-4444-555555555555', calls = [];
+  const service = new Proxy({}, { get: (_, name) => async () => { calls.push(name); return {}; } });
+  const route = createPaymentRoutes({ getService: () => service });
+  const invoke = (path, granted, method = 'POST') => route({ req: { method }, res: {}, url: new URL(`http://test/api/automation/qbo-payments${path}`), readJsonBody: async () => ({}), handleApi: async (_, fn) => fn(),
+    requirePermission: async (_, permission) => { if (!granted.includes(permission)) throw Object.assign(new Error('Forbidden'), { statusCode: 403 }); return { userId: id }; } });
+  const clerk = ['payments.read', 'payments.capture'], manager = ['automation.read', 'automation.manage'];
+  for (const action of ['post', 'retry', 'link', 'withdraw']) { await assert.rejects(invoke(`/receipts/${id}/${action}`, clerk), { statusCode: 403 }); await invoke(`/receipts/${id}/${action}`, manager); }
+  await assert.rejects(invoke('/innovations/7/quickbooks', clerk), { statusCode: 403 });
+  await assert.rejects(invoke('/reconciliation', clerk, 'GET'), { statusCode: 403 });
+  assert.deepEqual(calls, ['post', 'retry', 'link', 'withdraw']);
+  for (const action of ['customer', 'allocations', 'cancel', 'check']) { await assert.rejects(invoke(`/receipts/${id}/${action}`, manager), { statusCode: 403 }); await invoke(`/receipts/${id}/${action}`, clerk); }
+  await assert.rejects(invoke(`/receipts/${id}/constructor`, [...clerk, ...manager]), { statusCode: 404 });
+  await assert.rejects(invoke('/receipts', ['payments.read']), { statusCode: 403 });
+  await assert.rejects(invoke('/queue', [], 'GET'), { statusCode: 403 });
+});

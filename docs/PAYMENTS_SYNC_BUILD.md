@@ -18,7 +18,11 @@ Receipt discovery defaults to 50 newest receipts in the last 90 days, with a max
 
 The pure model is `lib/qbo-payment-review.js`; orchestration and HTTP authorization are separate modules. The Payments UI uses the shared Automation styles and header search, with semantic tables, keyboard-accessible tabs and explicit loading/error states.
 
-## Remaining milestones
+## Milestone 2: walk-in payments and the QuickBooks payment leg
+
+Built, with both posting switches off. Staff record a walk-in payment in OptiLens, match it to open Innovations invoices, and approve it. It is keyed once in Innovations, verified there, then recorded in QuickBooks from the Innovations receipt. Payments typed straight into Innovations join at that last step. Details, permissions, settings and the release order are in [PAYMENTS_RELEASE_PLAN.md](PAYMENTS_RELEASE_PLAN.md).
+
+## Remaining milestones (as written in November 2026)
 
 1. Verify source status/currency semantics, customer/method/account mappings and historical candidates on the service host.
 2. Agree discount accounting, cash destination and cutover; introduce a durable ledger with separate Payment/Deposit states and approval snapshots before implementing writes.

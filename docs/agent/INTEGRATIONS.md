@@ -31,6 +31,10 @@ This public file records boundaries, not private topology.
 
 - Approved clearance activation is live. Public RPC wrappers are invokers; private implementations check the capability token, scoped key, or authenticated admin role. Two scoped website migrations are recorded. The publisher's protected configuration is restricted to administrators/SYSTEM; its daily task uses the unattended service identity and was verified with positive receiver acknowledgement. The app/source inventory read remains SELECT-only.
 
+## Payments pipeline
+
+Innovations is the only route to QuickBooks for a payment. OptiLens reads Innovations with SELECT only; approved walk-ins are keyed there by staff and verified by reading them back. The QuickBooks payment writer can only create a Payment or a Deposit, needs its own switch, and is never enabled by invoice posting. Contract, permissions and settings: `docs/PAYMENTS_RELEASE_PLAN.md`.
+
 ## Payment review
 
 `GET /api/automation/qbo-payments/review` uses the existing Innovations read adapter, app-owned confirmed customer mappings and protected QuickBooks company connection. It requires `automation.read` and belongs to the QBO edition. Receipt/allocation source tables are `FinARPayments` and `FinARPaymentLinks`; destination evidence uses QuickBooks Invoice, Payment and Deposit reads. No new credential, transaction write, schedule or CV Web connector is enabled.

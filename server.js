@@ -1210,7 +1210,7 @@ async function routeRequest(req, res) {
   if (await handleInventoryRoute({ req, res, url, readJsonBody, currentUser, sendJson })) return;
   if (await handleQboInvoiceRoute({ req, res, url, handleApi, readJsonBody, requirePermission })) return;
   if (await handleChangeInInventoryRoute({ req, res, url, handleApi, readJsonBody, requirePermission })) return;
-  if (await handleQboPaymentRoute({ req, res, url, handleApi, requirePermission })) return;
+  if (await handleQboPaymentRoute({ req, res, url, handleApi, readJsonBody, requirePermission })) return;
   if (await handleJobFloorRoute({ req, res, url, handleApi, readJsonBody, requirePermission })) return;
   if (await handleInnovationsConsoleRoute({ req, res, url, handleApi, readJsonBody, requirePermission })) return;
   if (await handlePrivilegedDataAccessRoute({ req, res, url, handleApi, readJsonBody, requirePermission })) return;
@@ -3338,6 +3338,7 @@ function resolveStaticPath(requestPath) {
     "/tools/pricing-automation/index.html": "tools/pricing-automation/index.html",
     "/modules/integrations":        "integrations.html",
     "/modules/automation":          "automation.html",
+    "/modules/payments":            "automation.html",
     "/modules/os-lab-status":       "supplier-email.html",
     "/modules/automation/supplier-email": "supplier-email.html",
     "/modules/business-metrics":    "business-metrics.html",

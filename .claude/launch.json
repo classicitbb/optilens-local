@@ -9,6 +9,15 @@
       ],
       "port": 8090,
       "autoPort": true
+    },
+    {
+      "name": "payments-demo",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "test/helpers/payments-demo.js"
+      ],
+      "port": 8095,
+      "autoPort": true
     }
   ],
   "autoVerify": true
