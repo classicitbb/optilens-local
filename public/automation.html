@@ -12,14 +12,14 @@
   <link rel="stylesheet" href="/styles/pages/qbo-invoices.css?v=invoice-wrap-20261209">
   <link rel="stylesheet" href="/styles/system.css">
   <link rel="stylesheet" href="/styles/pages/change-in-inventory.css">
-  <link rel="stylesheet" href="/styles/pages/qbo-payments.css?v=payments-strip-20261209">
+  <link rel="stylesheet" href="/styles/pages/qbo-payments.css?v=payments-desk-20261224">
 </head>
 <body class="module-body automation-page">
 
   <div id="app-shell-header"></div>
 <script>
   window.OptiLensPage = {
-    crumb: "Automation"
+    crumb: location.pathname === "/modules/payments" ? "Payments" : "Automation"
   };
 </script>
 
@@ -88,9 +88,26 @@
 
       <section class="workflow-panel" id="payments" hidden>
         <article class="scheduled-task-card" aria-labelledby="qboPaymentTitle">
-          <div class="scheduled-task-main qbo-payment-heading"><div><h3 id="qboPaymentTitle">Innovations → QuickBooks payments</h3>
-            <p>Compare receipts, allocations and existing payments. Read-only.</p></div></div>
-          <div id="qboPaymentWorkspace">
+          <div class="scheduled-task-main qbo-payment-heading"><div><h3 id="qboPaymentTitle">Payments</h3>
+            <p>Record a walk-in payment, match it to invoices, then follow it through Innovations to QuickBooks.</p></div>
+            <div class="payment-views" role="group" aria-label="Payment view">
+              <button type="button" class="qbo-lane" data-payment-view="desk" aria-pressed="true">Payments</button>
+              <button type="button" class="qbo-lane" data-payment-view="compare" aria-pressed="false">Reconcile with QuickBooks</button>
+            </div></div>
+          <div id="paymentsDesk">
+            <div class="payment-filter-strip" role="group" aria-label="Payment status">
+              <div class="qbo-lanes" data-lanes></div>
+              <div class="payment-toolbar">
+                <button type="button" class="button secondary" data-refresh>Refresh</button>
+                <button type="button" class="button secondary" data-check-all hidden>Check Innovations</button>
+                <button type="button" class="button primary" data-record hidden>Record payment</button>
+              </div>
+            </div>
+            <label class="qbo-search">Find a payment <input type="search" data-search data-page-filter placeholder="Number, customer, account or amount" autocomplete="off"></label>
+            <p class="payment-notice" data-message role="status" aria-live="polite"></p>
+            <div class="qbo-table-wrap payment-table-wrap" data-table role="region" aria-label="Payments" tabindex="0"></div>
+          </div>
+          <div id="qboPaymentWorkspace" hidden>
             <div class="payment-filter-strip" role="group" aria-label="Payment filters and comparison">
               <div class="qbo-lanes" data-payment-lanes aria-label="Payment filters"></div>
               <form class="payment-toolbar">
@@ -102,9 +119,41 @@
             </div>
             <label class="qbo-search">Find a receipt <input type="search" data-payment-search data-page-filter placeholder="Receipt, customer or invoice" autocomplete="off"></label>
             <p class="payment-notice" data-payment-notice role="status" aria-live="polite">Read-only. No receipts or accounting entries will be changed.</p>
+            <div data-payment-issues></div>
             <div class="qbo-table-wrap payment-table-wrap" data-payment-table role="region" aria-label="Payment comparison" tabindex="0"></div>
           </div>
         </article>
+
+        <dialog class="payment-dialog" id="paymentCapture" aria-labelledby="paymentCaptureTitle">
+          <form autocomplete="off">
+            <header><h3 id="paymentCaptureTitle">Record payment</h3><button type="button" class="button secondary" data-close>Close</button></header>
+            <div class="payment-fields">
+              <div class="payment-wide" data-find>
+                <label>Find customer <input type="search" data-customer-search placeholder="Name or account number"></label>
+                <ul class="payment-results" data-customer-results></ul>
+              </div>
+              <p class="payment-wide" data-chosen hidden><strong data-chosen-name></strong> <button type="button" class="qbo-expand" data-change-customer>Change</button></p>
+              <label class="payment-wide payment-check"><input type="checkbox" name="isNewCustomer"> New customer, not in Innovations yet</label>
+              <label>Received from <input name="payerName" maxlength="160" required></label>
+              <label>Phone or email <input name="payerContact" maxlength="200"></label>
+              <label>Amount received <input name="amount" inputmode="decimal" pattern="\d+(\.\d{1,2})?" title="An amount such as 125.50" required></label>
+              <label>Currency <select name="currency"><option>BBD</option><option>USD</option></select></label>
+              <label>Method <select name="methodCode"><option value="2">Cash</option><option value="3">Credit card</option><option value="1">Cheque</option><option value="4">Direct debit</option></select></label>
+              <label>Date received <input type="date" name="paymentDate" required></label>
+              <label>Cheque, slip or approval number <input name="reference" maxlength="36"></label>
+              <label data-fee hidden>Processor fee, if known <input name="processorFee" inputmode="decimal" pattern="\d+(\.\d{1,2})?" title="An amount such as 3.75"></label>
+              <label>Invoice numbers, if given <input name="invoiceHint" maxlength="200"></label>
+              <label class="payment-wide">Note <input name="note" maxlength="500"></label>
+              <label class="payment-wide payment-check"><input type="checkbox" name="receivedConfirmed" required> The money has been received. A payment link or pending card charge does not count.</label>
+            </div>
+            <footer><p class="payment-notice" data-message role="alert"></p><button type="submit" class="button primary">Record payment</button></footer>
+          </form>
+        </dialog>
+        <dialog class="payment-dialog payment-dialog-wide" id="paymentDetail" aria-labelledby="paymentDetailTitle">
+          <header><h3 id="paymentDetailTitle"></h3><button type="button" class="button secondary" data-close>Close</button></header>
+          <p class="payment-notice" data-message role="status" aria-live="polite"></p>
+          <div data-body></div>
+        </dialog>
       </section>
 
       <section class="workflow-panel" id="file-generation" hidden>
@@ -241,8 +290,9 @@
   <script src="/shared.js"></script>
   <script src="/pwa.js"></script>
   <script src="/qbo-invoices.js?v=invoice-toolbar-20261209"></script>
-  <script src="/qbo-payments.js?v=payments-strip-20261209"></script>
-  <script src="/automation.js?v=payments-strip-20261209"></script>
+  <script src="/qbo-payments.js?v=payments-desk-20261224"></script>
+  <script src="/payments-desk.js?v=payments-desk-20261224"></script>
+  <script src="/automation.js?v=payments-desk-20261224"></script>
   <script src="/change-in-inventory.js"></script>
 </body>
 </html>

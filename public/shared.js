@@ -11,6 +11,7 @@ const SHELL_APP_CATALOG = [
   { id: "pricing-automation", label: "Pricing",          meta: "Module",   icon: "price_change",  href: "/modules/pricing-automation", color: "#389457", permissions: ["pricing.read", "pricing.write"] },
   { id: "integrations",      label: "Integrations",      meta: "Module",   icon: "link",          href: "/modules/integrations",       color: "#0B1E35", permissions: ["integrations.read", "integrations.manage"] },
   { id: "automation",        label: "Automation",        meta: "Module",   icon: "bolt",          href: "/modules/automation",         color: "#7c3aed", permissions: ["automation.read", "automation.manage"] },
+  { id: "payments",          label: "Payments",          meta: "Module",   icon: "payments",      href: "/modules/payments",           color: "#389457", permissions: ["payments.read", "payments.capture"] },
   { id: "os-lab-status",     label: "OS Lab Status Inbox", meta: "Module", icon: "mark_email_read", href: "/modules/os-lab-status",   color: "#c89130", permissions: ["os-lab.read", "os-lab.manage"] },
   { id: "job-floor",         label: "Status Update",       meta: "Module",   icon: "assignment_turned_in", href: "/modules/job-floor",      color: "#0f7c86", permissions: ["job-floor.read", "job-floor.manage"] },
   { id: "innovations-console", label: "Innovations Console", meta: "Module", icon: "local_shipping", href: "/modules/innovations-console", color: "#4a148c", permissions: ["innovations-console.read", "innovations-console.manage"] },

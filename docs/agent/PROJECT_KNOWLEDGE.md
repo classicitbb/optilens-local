@@ -61,6 +61,7 @@
 
 ## Knowledge maintenance
 
+- Walk-in payments: rules in `lib/payments-model.js`, staged data in `lib/payments-store.js`, orchestration in `lib/payments-service.js`, QuickBooks leg in `lib/qbo-payment-poster.js`. Innovations facts it relies on: a reversal points at the original and the original is never flagged; `FinARStatus` 5 means fully applied. See `docs/PAYMENTS_RELEASE_PLAN.md`.
 - Payments sync milestone 1 is a read-only Automation workspace. Its pure reconciliation model, source/QBO orchestration and authenticated routes are separate `lib/qbo-payment-*` modules. `docs/PAYMENTS_SYNC_BUILD.md` records repository ownership, limits, validation and remaining milestones. Ready means ready for review; no payment posting, source writeback or payment schedule exists in this milestone.
 
 - Automation opens on Quickbooks Sync. The Automation capabilities tab displays the planned cards, and the help control at the end of the tab row displays the page description. The tab strip scrolls on narrow screens while help stays visible.

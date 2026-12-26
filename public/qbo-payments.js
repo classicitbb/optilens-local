@@ -5,7 +5,8 @@
   const $ = (selector) => root.querySelector(selector);
   const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const labels = { all: 'All', ready: 'Ready for review', needs_review: 'Needs a look', exception: 'Exceptions', matched: 'Matched in QuickBooks' };
-  let data = null, scope = 'all', query = '';
+  const ISSUES = { missing_innovations: 'Missing in Innovations', missing_quickbooks: 'Missing in QuickBooks', discrepancy: 'Do not agree', failed: 'Failed or stuck', duplicate_risk: 'Possible duplicates' };
+  let data = null, scope = 'all', query = '', issueScope = 'all';
   const money = (value) => Number.isFinite(Number(value)) ? Number(value).toLocaleString('en-BB', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—';
   function renderFilters() {
     $('[data-payment-lanes]').innerHTML = Object.entries(labels).map(([key, label]) => `<button type="button" class="qbo-lane" data-payment-scope="${key}" aria-pressed="${scope === key}">${label} <strong>${data?.counts[key] ?? '—'}</strong></button>`).join('');
@@ -19,7 +20,15 @@
       ${r.matchKind === 'historical_candidate' ? '<p>Historical candidate — confirm before linking. No marker has been added.</p>' : ''}
       <p>Proposed memo:</p><pre>${escape(r.memo)}</pre></div></details></td></tr>`).join('')}</tbody></table>` : `<p class="qbo-empty">${data ? (data.rows.length ? 'No receipts match this filter.' : 'No receipts found in this date range.') : 'Choose the receipt dates and compare with QuickBooks.'}</p>`;
   }
-  function render() { renderFilters(); renderTable(); }
+  function renderIssues() {
+    const box = $('[data-payment-issues]'), found = data?.reconciliation;
+    if (!found) { box.innerHTML = ''; return; }
+    const shown = found.issues.filter((i) => issueScope === 'all' || i.kind === issueScope);
+    const lane = (key, label, count) => `<button type="button" class="qbo-lane" data-issue-scope="${key}" aria-pressed="${issueScope === key}">${label} <strong>${count}</strong></button>`;
+    box.innerHTML = `<h4>Needs attention</h4><div class="payment-filter-strip" role="group" aria-label="Reconciliation problems"><div class="qbo-lanes">${lane('all', 'All problems', found.issues.length)}${Object.entries(ISSUES).map(([key, label]) => lane(key, label, found.counts[key])).join('')}</div></div>
+      ${shown.length ? `<div class="qbo-table-wrap payment-table-wrap" role="region" aria-label="Reconciliation problems" tabindex="0"><table class="qbo-table"><thead><tr>${['Problem', 'Customer', 'Date', 'Amount', 'OptiLens', 'Innovations', 'QuickBooks', 'What was found', 'Last changed'].map((h) => `<th scope="col">${h}</th>`).join('')}</tr></thead><tbody>${shown.map((i) => `<tr><td>${ISSUES[i.kind]}</td><td>${escape(i.customer)}</td><td>${escape(i.date)}</td><td class="qbo-num">${money(i.amount)} ${escape(i.currency || '')}</td><td>${i.receiptId ? `<button type="button" class="qbo-expand" data-open-payment="${escape(i.receiptId)}">${escape(i.number)}</button>` : '—'}</td><td>${escape(i.innovationsPaymentId || '—')}</td><td>${escape(i.qboPaymentId || '—')}</td><td class="payment-found">${(i.detail || []).map(escape).join('<br>')}</td><td>${i.updatedAt ? escape(new Date(i.updatedAt).toLocaleString()) : '—'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="qbo-empty">Nothing here needs attention.</p>'}<h4>Every receipt compared</h4>`;
+  }
+  function render() { renderFilters(); renderIssues(); renderTable(); }
   async function compare(event) {
     event.preventDefault();
     const button = $('[data-payment-compare]');
@@ -31,7 +40,7 @@
     data = null; render();
     try {
       const params = new URLSearchParams(new FormData($('form')));
-      const response = await fetch(`/api/automation/qbo-payments/review?${params}`, { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(180000) });
+      const response = await fetch(`/api/automation/qbo-payments/reconciliation?${params}`, { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(180000) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Payment comparison failed.');
       data = result;
@@ -42,6 +51,10 @@
     } finally { button.disabled = false; root.removeAttribute('aria-busy'); }
   }
   root.addEventListener('click', (event) => {
+    const issue = event.target.closest('[data-issue-scope]');
+    if (issue) { issueScope = issue.dataset.issueScope; renderIssues(); $(`[data-issue-scope="${issueScope}"]`).focus(); }
+    const open = event.target.closest('[data-open-payment]');
+    if (open) document.dispatchEvent(new CustomEvent('payments:open', { detail: open.dataset.openPayment }));
     const button = event.target.closest('[data-payment-scope]');
     if (button) {
       scope = button.dataset.paymentScope;

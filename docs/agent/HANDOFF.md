@@ -1,5 +1,15 @@
 # Work Handoff
 
+## Walk-in payments pipeline (2026-12-24)
+
+Status: Built on `claude/payments-walkin-pipeline`. Awaiting owner review. Not deployed; migration 063 applied nowhere.
+
+- Payments now has a capture form, matching queue, approval, Innovations verification, a QuickBooks payment leg and a reconciliation view. Both posting switches are off by default.
+- Innovations has no operation that creates a receipt, so staff key it once and OptiLens verifies it.
+- Fixed in the existing comparison: a reversed Innovations receipt was treated as live, because Innovations marks only the reversing entry.
+- Not done: any QuickBooks sandbox write. `test/rx-generator.test.js` fails on untouched master too.
+- Do not post customer payments, change historical transactions or deploy until the owner approves. Next steps and open decisions: `docs/PAYMENTS_RELEASE_PLAN.md`.
+
 ## Inventory Intelligence audit fixes (2026-12-24)
 
 Status: Complete in code. Host verification is recorded in the pull request.
