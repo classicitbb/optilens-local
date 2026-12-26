@@ -98,6 +98,7 @@
     { "match": "public/styles/pages/integrations.css", "owner": "integrations" },
     { "match": "public/automation*", "owner": "automation" },
     { "match": "public/change-in-inventory.js", "owner": "automation" },
+    { "match": "public/change-in-inventory-review.js", "owner": "automation" },
     { "match": "public/styles/pages/change-in-inventory.css", "owner": "automation" },
     { "match": "public/supplier-email*", "owner": "automation" },
     { "match": "public/job-floor*", "owner": "automation" },

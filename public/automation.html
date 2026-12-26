@@ -52,7 +52,7 @@
       <section class="workflow-panel" id="change-in-inventory" hidden>
         <article class="scheduled-task-card inventory-change" aria-labelledby="inventoryChangeTitle">
           <h3 id="inventoryChangeTitle">Change in Inventory</h3>
-          <p>Compare the reviewed stock valuation for a month with the prior month. Amounts are in BBD. Saving records a calculation in OptiLens Local only; it does not post to QuickBooks.</p>
+          <p>Compare the reviewed stock valuation for a month with the prior month. Amounts are in BBD. Saving records a calculation in OptiLens Local only. Posting to QuickBooks happens only from Review and post below, after a person approves it.</p>
           <form id="inventoryChangeForm">
             <div class="inventory-change-inputs">
               <label>Reporting month <input name="month" type="month" required></label>
@@ -83,6 +83,13 @@
           <p data-inventory-stats></p>
           <div class="qbo-table-wrap" data-inventory-history tabindex="0" role="region" aria-label="Saved monthly calculations"></div>
           <section data-inventory-revisions hidden aria-label="Saved revisions"></section>
+          <section class="inventory-review" data-inventory-review aria-label="Review and post to QuickBooks">
+            <h4>Review and post to QuickBooks</h4>
+            <p>Shows the evidence, the checks and the journal OptiLens proposes. Nothing reaches QuickBooks until a person ticks the approval and presses Post.</p>
+            <div class="inventory-change-actions"><label>Month <input type="month" data-review-month></label><button class="button" type="button" data-review-open>Review</button></div>
+            <p data-review-status role="status" aria-live="polite"></p>
+            <div data-review-body hidden></div>
+          </section>
         </article>
       </section>
 
@@ -294,5 +301,6 @@
   <script src="/payments-desk.js?v=payments-desk-20261224"></script>
   <script src="/automation.js?v=payments-desk-20261224"></script>
   <script src="/change-in-inventory.js"></script>
+  <script src="/change-in-inventory-review.js"></script>
 </body>
 </html>
